@@ -102,3 +102,9 @@ export function fileIdFromLink(s: string): string | null {
   const m = s.match(/\/d\/([\w-]{20,})/) || s.match(/[?&]id=([\w-]{20,})/) || s.trim().match(/^([\w-]{20,})$/);
   return m ? m[1] : null;
 }
+
+export async function trash(id: string) {
+  await api(`${API}/files/${id}?supportsAllDrives=true`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trashed: true }),
+  });
+}

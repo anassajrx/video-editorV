@@ -56,9 +56,9 @@ def swap(src, background_image, out_dir, has_me=True, progress=None, matting_siz
     WORK.mkdir(parents=True, exist_ok=True)
     OUT = Path(out_dir)
     OUT.mkdir(parents=True, exist_ok=True)
-    prog("bg_setup", 0, 3, "steps")
+    prog("bg_setup", 0, 3, "steps", "Installing MatAnyone 2 + BiRefNet + LaMa")
     setup(work)
-    prog("bg_setup", 1, 3, "steps")
+    prog("bg_setup", 1, 3, "steps", "Preparing the video (BT.709, 30 fps)")
     import numpy as np
     import torch
     import torch.nn.functional as F
@@ -97,7 +97,9 @@ def swap(src, background_image, out_dir, has_me=True, progress=None, matting_siz
             cmd += ["-c:v", "ffv1", str(path)]
         else:
             if audio_from:
-                cmd += ["-i", str(audio_from), "-map", "0:v", "-map", "1:a?", "-c:a", "aac", "-b:a", "192k", "-shortest"]
+                # no -shortest: the voice track can be a few frames shorter, and cutting video frames breaks the
+                # frame-exact match with the cut (colab_finish refuses to save -> this crashed on 2026-11-23)
+                cmd += ["-i", str(audio_from), "-map", "0:v", "-map", "1:a?", "-c:a", "aac", "-b:a", "192k"]
             cmd += ["-vf", WRITE_VF, *X264, *TAGS, "-movflags", "+faststart", str(path)]
         return subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
@@ -148,7 +150,7 @@ def swap(src, background_image, out_dir, has_me=True, progress=None, matting_siz
     W, H, FPS = seg["w"], seg["h"], seg["fps"]
     N = int(round(seg["dur"] * FPS))
     frame0 = next(read_frames(segment, W, H))
-    prog("bg_setup", 2, 3, "steps")
+    prog("bg_setup", 2, 3, "steps", "Cleaning the background image" + (" (removing you with BiRefNet + LaMa)" if has_me else ""))
 
     # ---- B4: the background ----
     bg = Image.open(background_image).convert("RGB")
@@ -178,6 +180,7 @@ def swap(src, background_image, out_dir, has_me=True, progress=None, matting_siz
     # ---- B4b: cut-out with MatAnyone 2 ----
     from matanyone2 import InferenceCore, MatAnyone2
     from matanyone2.utils.inference_utils import gen_dilate, gen_erosion
+    prog("cutout", 0, N, "frames", "Finding you in the first frame (BiRefNet), loading MatAnyone 2")
     m0 = person_mask(frame0)
     first_mask = ((m0 > 127) * 255).astype(np.uint8)
     if first_mask.mean() <= 2:
@@ -202,7 +205,7 @@ def swap(src, background_image, out_dir, has_me=True, progress=None, matting_siz
         yield from read_frames(segment, W, H)
 
     done = 0
-    prog("cutout", 0, N, "frames")
+    prog("cutout", 0, N, "frames", f"Cutting you out of {N} frames at {nw}x{nh}")
     with torch.inference_mode(), torch.amp.autocast(device_type="cuda"):
         for ti, fr in enumerate(frames_with_warmup()):
             full = torch.from_numpy(fr.copy()).to(DEV).permute(2, 0, 1).float()
@@ -236,7 +239,7 @@ def swap(src, background_image, out_dir, has_me=True, progress=None, matting_siz
 
     # ---- B5: composite ----
     out_path = OUT / "edit_swapped.mp4"
-    prog("composite", 0, N, "frames")
+    prog("composite", 0, N, "frames", "Putting you in the new room (edges, colour match, light wrap, grain)")
     with torch.inference_mode():
         Bn = torch.from_numpy(np.array(Image.open(BG_CLEAN).convert("RGB"))).to(DEV).permute(2, 0, 1).float() / 255
         Bn = gblur(Bn, background_blur * H / 1920)
@@ -305,6 +308,7 @@ def swap(src, background_image, out_dir, has_me=True, progress=None, matting_siz
         vw.stdin.close()
         vw.wait()
     prog("composite", N, N, "frames")
+    prog("composite", N, N, "frames", "Making the before / after video")
     compare = OUT / "compare-background.mp4"
     ch = min(H, 960) // 2 * 2
     run(["ffmpeg", "-v", "error", "-y", "-i", str(segment), "-i", str(out_path), "-filter_complex",

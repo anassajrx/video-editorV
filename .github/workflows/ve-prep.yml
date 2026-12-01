@@ -56,24 +56,12 @@ jobs:
         run: |
           python3 platform/kaggle/make_kernel.py /tmp/kernel '${{ steps.job.outputs.job }}'
           kaggle kernels push -p /tmp/kernel
-      - name: Wait for Kaggle
+      - name: Wait for Kaggle (writes the real queue / run state into status.json)
+        run: python3 platform/actions/kaggle_wait.py ve-prep "${{ steps.job.outputs.folder }}" prep
+      - name: Report a failure before Kaggle started
+        if: failure() && steps.job.outputs.folder != ''
         run: |
-          sleep 60
-          while true; do
-            S=$(kaggle kernels status "$KAGGLE_USERNAME/ve-prep" 2>&1 | tail -1 | tr '[:upper:]' '[:lower:]')
-            echo "$(date +%T) $S"
-            case "$S" in
-              *complete*) exit 0 ;;
-              *error*|*cancel*) echo "KAGGLE_FAILED=1" >> "$GITHUB_ENV"; exit 1 ;;
-            esac
-            sleep 30
-          done
-      - name: Report a Kaggle crash
-        if: failure()
-        run: |
-          kaggle kernels output "$KAGGLE_USERNAME/ve-prep" -p /tmp/kout >/dev/null 2>&1 || true
-          MSG=$(tail -c 3000 /tmp/kout/*.log 2>/dev/null | tr -d '\000' || echo "Kaggle run failed (no log)")
-          python3 platform/actions/job.py fail "${{ steps.job.outputs.folder }}" "Kaggle prep failed: $MSG" || true
+          python3 platform/actions/job.py fail "${{ steps.job.outputs.folder }}" "The prep stopped on GitHub (see the ve-prep run in GitHub Actions)." || true
 
   storyboard:
     needs: prep

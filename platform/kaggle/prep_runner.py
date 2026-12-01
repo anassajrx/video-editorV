@@ -80,7 +80,8 @@ def run(job, d, st, here):
     # 1. download (real bytes)
     m = d.meta(job["video_file_id"])
     name = m["name"] if m["name"].lower().endswith(VIDEO_EXT) else m["name"] + ".mp4"
-    st.update("download", 0, int(m.get("size", 0)), "bytes", message=m["name"])
+    st.log(f"Kaggle GPU running: {subprocess.run(['nvidia-smi', '-L'], capture_output=True, text=True).stdout.strip()[:120] or 'NO GPU'}")
+    st.update("download", 0, int(m.get("size", 0)), "bytes", message=f"Downloading {m['name']}")
     d.download(job["video_file_id"], os.path.join(raw, name), on_progress=lambda a, b: st.update("download", a, b, "bytes"))
     st.finish_step("download")
 
@@ -107,8 +108,10 @@ def run(job, d, st, here):
             continue
         print(line, end="", flush=True)
         tail = (tail + [line.rstrip()])[-60:]
-        if "] " in line and line.startswith("["):  # colab_prep log() lines -> short message for the website
-            st.update(st.st["current"] or "convert", message=line.split("] ", 1)[1].strip()[:200])
+        if "] " in line and line.startswith("["):  # colab_prep log() lines -> message + journal on the website
+            msg = line.split("] ", 1)[1].strip()[:200]
+            st.update(st.st["current"] or "convert", message=msg)
+            st.log(msg, "warn" if msg.startswith("!!") else "info")
     if pr.wait() != 0:
         raise RuntimeError("colab_prep.py failed:\n" + "\n".join(tail))
 

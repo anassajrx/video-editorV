@@ -12,6 +12,8 @@ type Status = {
   cut?: { folder_id?: string; decisions?: string; to_omni?: string; from_omni?: string; clips?: number };
   post?: { folder_id?: string; compare?: string | null };
   job?: { options?: { omni?: boolean; background?: boolean } };
+  kaggle?: { kernel?: string; status?: string; since?: string; started?: string; checked?: string };
+  log?: { t: string; stage?: string; level?: string; msg: string }[];
 };
 
 function stagesFor(o?: { omni?: boolean; background?: boolean }): [string, string][] {
@@ -186,6 +188,10 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
     }
   }, [st?.storyboard?.md]);
   useEffect(() => { setNotes(""); setMsg(""); setMd(""); mdFor.current = ""; }, [id]);
+  const [, tick] = useState(0);  // live timers (Kaggle queue, last news) refresh every second
+  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
+  const logRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [st?.log?.length]);
 
   if (!st) return <div className="empty">{err || "Chargement…"}</div>;
   const stage = st.stage || "queued";
@@ -197,7 +203,9 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
   const reviewing = stage === "review";
   const running = st.state === "running";
   const curStep = st.steps?.find((s) => s.id === st.current);
-  const indet = running && curStep && !curStep.total;
+  const queued = st.state === "waiting" && (st.kaggle?.status === "queued" || st.kaggle?.status === "pushed");
+  const indet = (running && curStep && !curStep.total) || queued;
+  const since = (iso?: string) => (iso ? fmtSecs(Math.max(0, ago(iso))) : "");
 
   async function act(body: object, ok: string) {
     setBusy(true); setMsg("");
@@ -231,10 +239,22 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
       <div className={`bar big ${indet ? "indet" : ""}`} style={{ marginTop: 12 }}><i style={{ width: `${st.percent || 0}%` }} /></div>
       <div className="msg">{st.message}</div>
 
+      {queued && (
+        <div className="alert queue">
+          <b>Kaggle : file d'attente GPU depuis {since(st.kaggle?.since)}</b>
+          <div>Kaggle donne les GPU T4 gratuits à tour de rôle : l'attente peut aller de 1 minute à plusieurs heures, et
+            rien ne tourne avant que Kaggle démarre la machine. Vérifié toutes les 20 s
+            {st.kaggle?.checked ? ` (dernière vérification il y a ${since(st.kaggle.checked)})` : ""}. Si l'attente est longue, ferme
+            tes autres sessions GPU sur kaggle.com/code (elles comptent dans ta limite).</div>
+        </div>
+      )}
+
       {stalled && <div className="alert stalled">Aucune nouvelle depuis {fmtSecs(ago(st.heartbeat))}. La machine est peut-être bloquée.
         <div style={{ marginTop: 8 }}><button className="btn ghost" disabled={busy} onClick={() => act({ action: "retry" }, "Relancé")}>Relancer cette étape</button></div></div>}
       {failed && <div className="alert">{st.error || "Erreur"}
-        <div style={{ marginTop: 10 }}><button className="btn" disabled={busy} onClick={() => act({ action: "retry" }, "Relancé")}>Retry</button></div></div>}
+        <div className="row" style={{ marginTop: 10 }}>
+          <button className="btn" disabled={busy} onClick={() => act({ action: "retry" }, "Relancé")}>Retry</button>
+        </div></div>}
 
       {!!st.steps?.length && (
         <div className="steps">
@@ -247,6 +267,21 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
             </div>
           ))}
         </div>
+      )}
+
+      {!!st.log?.length && (
+        <details className="journal" open={failed || queued || running}>
+          <summary>Journal ({st.log.length})</summary>
+          <div className="log" ref={logRef}>
+            {st.log.map((l, i) => (
+              <div key={i} className={`ll ${l.level || ""}`}>
+                <span className="lt">{new Date(l.t).toLocaleTimeString("fr-FR")}</span>
+                <span className="ls">{l.stage}</span>
+                <span className="lm">{l.msg}</span>
+              </div>
+            ))}
+          </div>
+        </details>
       )}
 
       {stage === "omni" && st.cut?.to_omni && (
@@ -308,6 +343,17 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
           </div>
         </div>
       )}
+
+      <div className="section danger">
+        <button className="btn ghost" disabled={busy || running}
+          title={running ? "Impossible pendant qu'une machine travaille dessus" : ""}
+          onClick={async () => {
+            if (!confirm(`Supprimer le projet « ${st.slug} » ? Son dossier Drive va dans la corbeille (récupérable 30 jours).`)) return;
+            await act({ action: "delete" }, "Supprimé");
+            location.reload();
+          }}>Supprimer ce projet</button>
+        {running && <span className="hint">Pendant qu'une machine travaille, attends la fin ou une erreur.</span>}
+      </div>
     </div>
   );
 }

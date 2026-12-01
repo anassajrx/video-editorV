@@ -25,6 +25,8 @@ class Status:
                               "started": None, "finished": None} for i, lb, w in steps],
                    "current": None, "percent": 0.0, "eta_s": None, "stage_started": now_iso()})
         st.setdefault("history", [])
+        st.setdefault("log", [])
+        st.pop("kaggle", None)  # the queue info is only for the waiting time before this stage started
         self.st, self.lock, self.dirty, self.last_write = st, threading.Lock(), True, 0.0
         self._t0 = {}
         self._stop = threading.Event()
@@ -57,6 +59,16 @@ class Status:
                 self.st["message"] = message
             self.st["current"] = sid
             self._recompute()
+            self.dirty = True
+
+    def log(self, line, level="info"):
+        """One line in the job's journal (last 60 lines, shown on the website). Never put transcript text here."""
+        line = str(line).rstrip()
+        if not line:
+            return
+        with self.lock:
+            self.st["log"] = (self.st.get("log", []) + [{"t": now_iso(), "stage": self.st.get("stage"), "level": level,
+                                                         "msg": line[:300]}])[-60:]
             self.dirty = True
 
     def finish_step(self, sid):
@@ -105,6 +117,8 @@ class Status:
                 if s["state"] == "running":
                     s["state"] = "error"
             self.st.update({"state": "error", "error": str(error)[-4000:], "eta_s": None})
+            self.st["log"] = (self.st.get("log", []) + [{"t": now_iso(), "stage": self.st.get("stage"), "level": "error",
+                                                         "msg": str(error).strip().splitlines()[-1][:300] if str(error).strip() else "error"}])[-60:]
             self.st["history"].append({"stage": self.st["stage"], "finished": now_iso(), "state": "error"})
         self.close()
 

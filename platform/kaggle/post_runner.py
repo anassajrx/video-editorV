@@ -41,6 +41,38 @@ def main(job):
         raise
 
 
+def run_logged(cmd, st, label):
+    """Run a command, stream its output to the Kaggle log AND the job journal; on failure the error shows its last
+    lines (the real cause), not just 'exit status 1'."""
+    st.log(f"{label}: started")
+    pr = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    tail = []
+    for line in pr.stdout:
+        print(line, end="", flush=True)
+        line = line.rstrip()
+        if line:
+            tail = (tail + [line])[-30:]
+            if line.startswith("[") or "!!" in line:  # colab_*.py log lines
+                st.log(f"{label}: {line}")
+    if pr.wait() != 0:
+        raise RuntimeError(f"{label} failed:\n" + "\n".join(tail[-15:]))
+    st.log(f"{label}: done")
+
+
+def frames_of(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
+                        "stream=nb_read_frames", "-of", "csv=p=0", path], capture_output=True, text=True, check=True)
+    return int(r.stdout.strip())
+
+
+def conform(video, audio_src, n, out):
+    """Exactly n frames (last frame held if short, extra frames dropped) + the audio of audio_src (your real voice)."""
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", video, "-i", audio_src, "-map", "0:v", "-map", "1:a",
+                    "-vf", "tpad=stop_mode=clone:stop_duration=2", "-frames:v", str(n), "-c:v", "libx264", "-preset", "veryfast",
+                    "-crf", "16", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                    "-c:a", "copy", "-movflags", "+faststart", out], check=True, capture_output=True, text=True)
+
+
 def fetch(d, files, dest, st, done0, total):
     os.makedirs(dest, exist_ok=True)
     got = done0
@@ -81,7 +113,8 @@ def run(job, d, st, here):
         bg_file = os.path.join(RES, "background" + (os.path.splitext(m["name"])[1] or ".png"))
         lst.append(({"id": bid, "name": os.path.basename(bg_file), "size": m.get("size", 0)}, RES))
     total = sum(int(f.get("size", 0)) for f, _ in lst)
-    st.update("download", 0, total, "bytes")
+    st.update("download", 0, total, "bytes", message=f"Downloading {len(lst)} files from Drive")
+    st.log(f"download: {len(lst)} files, {total / 1e6:.0f} MB")
     got = 0
     for f, dest in lst:
         got = fetch(d, [f], dest, st, got, total)
@@ -92,8 +125,9 @@ def run(job, d, st, here):
     cur = os.path.join(RES, "edit_cut.mp4")
     if omni:
         n = len(glob.glob(os.path.join(RES, "omni", "from_omni", "*")))
-        st.update("omni_join", 0, 1, "", message=f"{n} Omni Flash clip(s) received")
-        subprocess.run([sys.executable, finish, "join", "--slug", slug, "--root", root, "--work", "/kaggle/working/finish"], check=True)
+        st.update("omni_join", 0, 1, "", message=f"{n} Omni Flash clip(s) received, joining with your original voice")
+        st.log(f"omni: {n} edited clip(s) received")
+        run_logged([sys.executable, finish, "join", "--slug", slug, "--root", root, "--work", "/kaggle/working/finish"], st, "omni join")
         cur = os.path.join(RES, "edit_omni.mp4")
         st.finish_step("omni_join")
 
@@ -102,14 +136,23 @@ def run(job, d, st, here):
         from bg_swap import swap
         out, compare = swap(cur, bg_file, os.path.join(RES, "background_files"),
                             has_me=bool(opts.get("background_has_me", True)),
-                            progress=lambda s, a=None, b=None, u="": st.update(s, a, b, u))
+                            progress=lambda s, a=None, b=None, u="", m=None: (st.update(s, a, b, u, message=m), m and st.log(f"background: {m}")))
+        # frame-exact with the cut, voice from the cut/Omni video (captions are timed on these frames)
+        want, got_n = frames_of(cur), frames_of(str(out))
+        if got_n != want:
+            st.log(f"background: {got_n} frames vs {want} in the cut -> matching the length exactly")
+            if abs(got_n - want) > 15:
+                raise RuntimeError(f"Background video has {got_n} frames, the cut has {want}: too different, not saving.")
+            fixed = os.path.join(RES, "background_files", "edit_swapped_exact.mp4")
+            conform(str(out), cur, want, fixed)
+            out = fixed
         cur, swapped = str(out), True
         extra = [str(compare), os.path.join(RES, "background_files", "background_clean.png")]
 
-    st.update("grade", 0, 1, "")
+    st.update("grade", 0, 1, "", message="Soft grade + 720p preview")
     cmd = [sys.executable, finish, "finish", "--slug", slug, "--root", root, "--work", "/kaggle/working/finish", "--input", cur]
     cmd += (["--swapped"] if swapped else []) + (["--omni"] if omni else [])
-    subprocess.run(cmd, check=True)
+    run_logged(cmd, st, "grade")
     st.finish_step("grade")
 
     files = [os.path.join(RES, f) for f in ("edit.mp4", "segments.json", "meta.json", "preview-720p.mp4", "report.md")]
@@ -117,7 +160,7 @@ def run(job, d, st, here):
     total = sum(os.path.getsize(f) for f in files)
     post = d.folder("post", folder)
     sent = 0
-    st.update("upload", 0, total, "bytes")
+    st.update("upload", 0, total, "bytes", message=f"Saving {len(files)} files to Drive")
     for f in files:
         d.upload(f, post, on_progress=lambda a, b, s0=sent: st.update("upload", s0 + a, total, "bytes"))
         sent += os.path.getsize(f)

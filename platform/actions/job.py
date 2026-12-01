@@ -44,7 +44,7 @@ def main():
         st, fid = read_status(d, folder)
         if cmd == "set":
             st.update(json.loads(sys.argv[3]))
-        else:
+        elif st.get("state") != "error":  # keep a more precise error already written (Kaggle log, traceback)
             st.update({"state": "error", "error": sys.argv[3][-4000:]})
             st.setdefault("history", []).append({"stage": st.get("stage"), "finished": now_iso(), "state": "error"})
         st["heartbeat"] = now_iso()

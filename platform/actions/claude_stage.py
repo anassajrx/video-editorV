@@ -110,6 +110,7 @@ def run_claude(prompt, st, first_step, budget_min):
             if key != last:
                 last = key
                 st.update(p["step"], p.get("done"), p.get("total"), p.get("unit"), message=p.get("message"))
+                st.log(f"step {p['step']}: {p.get('message') or ''}".strip())
 
     threading.Thread(target=watch, daemon=True).start()
     cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"]
@@ -131,6 +132,7 @@ def run_claude(prompt, st, first_step, budget_min):
                     msg = f"Claude: {c['name']} {what}".strip()
                     print(msg, flush=True)  # tool names/commands only, never transcript text
                     st.update(st.st["current"] or first_step, message=msg)
+                    st.log(msg)
         elif ev.get("type") == "result":
             result = ev
         if time.time() - t0 > budget_min * 60:
@@ -145,6 +147,7 @@ def run_claude(prompt, st, first_step, budget_min):
             raise RuntimeError(f"CLAUDE_LIMIT: your Claude Pro limit was reached. Click Retry after it resets. ({txt[-200:]})")
         raise RuntimeError(f"Claude failed ({sub}): {txt}")
     print(f"Claude done: {result.get('num_turns')} turns, {result.get('duration_ms', 0) / 60000:.1f} min", flush=True)
+    st.log(f"Claude done: {result.get('num_turns')} actions in {result.get('duration_ms', 0) / 60000:.1f} min")
     return result
 
 
@@ -267,19 +270,10 @@ def run_kaggle_post(d, slug, folder):
     job = {"slug": slug, "job_folder_id": folder}
     sh([sys.executable, "platform/kaggle/make_kernel.py", "/tmp/kernel-post", json.dumps(job), "post"])
     sh(["kaggle", "kernels", "push", "-p", "/tmp/kernel-post"])
-    user = os.environ["KAGGLE_USERNAME"]
-    time.sleep(60)
-    t0 = time.time()
-    while time.time() - t0 < 5 * 3600:
-        out = subprocess.run(["kaggle", "kernels", "status", f"{user}/ve-post"], capture_output=True, text=True).stdout.lower()
-        print(time.strftime("%H:%M:%S"), out.strip()[-80:], flush=True)
-        if "complete" in out or "error" in out or "cancel" in out:
-            st = json.loads(d.read_text(d.find("status.json", folder)))
-            if "complete" in out and st.get("state") != "error":
-                return
-            raise RuntimeError("Kaggle (background / Omni) failed: " + str(st.get("error") or out)[-1500:])
-        time.sleep(30)
-    raise RuntimeError("Kaggle post took more than 5 h")
+    r = subprocess.run([sys.executable, os.path.join(HERE, "kaggle_wait.py"), "ve-post", folder, "post"], cwd=REPO)
+    if r.returncode != 0:
+        st = json.loads(d.read_text(d.find("status.json", folder)))
+        raise RuntimeError("Kaggle (background / Omni) failed: " + str(st.get("error") or "see the log")[-2500:])
 
 
 def stage_final(d, st, job, slug, folder):
@@ -313,7 +307,7 @@ def stage_final(d, st, job, slug, folder):
     for line in pr.stdout:
         m = re.match(r"PROGRESS (\d+)/(\d+) frames", line)
         if m:
-            st.update("render", int(m.group(1)), int(m.group(2)), "frames")
+            st.update("render", int(m.group(1)), int(m.group(2)), "frames", message=line.strip()[9:])
         elif line.startswith("PROGRESS audio"):
             st.update("render", message="Audio rendered, joining")
         tail = (tail + [line.rstrip()])[-40:]

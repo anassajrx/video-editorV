@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { guard } from "@/lib/auth";
-import { patchStatus, readStatus, writeText } from "@/lib/drive";
+import { patchStatus, readStatus, trash, writeText } from "@/lib/drive";
 import { dispatch } from "@/lib/github";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +31,11 @@ export async function POST(req: Request, { params }: Ctx) {
       await writeText("review.json", id, JSON.stringify({ accepted: !notes.trim(), notes, at: new Date().toISOString() }, null, 1));
       await patchStatus(id, { stage: "final", state: "waiting", message: notes.trim() ? "Notes sent: Claude starts the final edit" : "Accepted: Claude starts the final edit", error: null, percent: 0 });
       await dispatch("ve-claude.yml", { stage: "final", job_folder_id: id });
+      return NextResponse.json({ ok: true });
+    }
+    if (b.action === "delete") {  // the job folder goes to the Drive trash (30 days to restore)
+      if (st.state === "running") return NextResponse.json({ error: "A machine is working on it: wait for the end or an error" }, { status: 409 });
+      await trash(id);
       return NextResponse.json({ ok: true });
     }
     if (b.action === "continue") {  // after the user's Omni Flash clips
