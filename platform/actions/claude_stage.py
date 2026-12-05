@@ -281,6 +281,11 @@ def stage_cut(d, st, job, slug, folder):
         om = d.folder("omni", cutf)
         d.upload(os.path.join(res, "omni", "omni_plan.json"), om)
         to = d.folder("to_omni", om)
+        names = {os.path.basename(p) for p in clips}
+        for f in d.children(to):  # a redone cut: old clips that are not in the new plan go to the Drive trash
+            if f["name"] not in names:
+                d.req("PATCH", f"https://www.googleapis.com/drive/v3/files/{f['id']}", params={"supportsAllDrives": "true"},
+                      json={"trashed": True})
         for p in clips:
             d.upload(p, to, on_progress=lambda a, b, s0=sent: st.update("upload", s0 + a, total, "bytes"))
             sent += os.path.getsize(p)
