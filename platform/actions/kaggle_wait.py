@@ -36,11 +36,15 @@ def read():
 
 def write(st):
     st["heartbeat"] = now_iso()
+    if os.environ.get("GITHUB_RUN_ID"):
+        st["github"] = {"run_id": os.environ["GITHUB_RUN_ID"], "workflow": os.environ.get("GITHUB_WORKFLOW"),
+                        "url": f"https://github.com/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ['GITHUB_RUN_ID']}"}
     d.write_text("status.json", folder, json.dumps(st, ensure_ascii=False, indent=1), fid=fid)
 
 
 def note(st, msg, level="info"):
     st["log"] = (st.get("log", []) + [{"t": now_iso(), "stage": stage, "level": level, "msg": msg[:300]}])[-60:]
+    st["console"] = (st.get("console", []) + [{"t": now_iso(), "s": stage, "m": msg[:400]}])[-200:]
 
 
 def kernel_status():
@@ -69,7 +73,8 @@ def kernel_log_tail(n=40):
 since = datetime.now(timezone.utc)
 last, last_write = None, 0.0
 st = read()
-st.update({"stage": stage, "state": "waiting", "kaggle": {"kernel": kernel, "status": "pushed", "since": now_iso()},
+st.update({"stage": stage, "state": "waiting", "kaggle": {"kernel": kernel, "status": "pushed", "since": now_iso(),
+                                                         "url": f"https://www.kaggle.com/code/{user}/{kernel}"},
            "message": "Kaggle: notebook sent, waiting for a T4 GPU", "error": None})
 note(st, f"Kaggle: {kernel} sent, waiting for a GPU")
 write(st)
@@ -86,6 +91,9 @@ while True:
             st.setdefault("kaggle", {}).update({"kernel": kernel, "status": "queued", "checked": now_iso()})
             if last != "queued":
                 note(st, "Kaggle: queued (waiting for a free T4 GPU)")
+            elif int(mins) % 5 == 0 and int(mins) != int(st.get("kaggle", {}).get("_noted", -1)):
+                note(st, f"Kaggle: still queued ({mins:.0f} min)")
+                st["kaggle"]["_noted"] = int(mins)
             write(st)
             last_write = time.time()
     elif k == "running" and last != "running":
@@ -94,6 +102,8 @@ while True:
         if st.get("state") != "running":  # the runner hasn't written yet: say the GPU started
             st.update({"state": "running", "message": f"Kaggle: GPU started after {mins:.0f} min of waiting, loading…"})
         note(st, f"Kaggle: GPU started after {mins:.0f} min in the waiting line")
+        st.setdefault("history", []).append({"stage": f"{stage} (Kaggle queue)", "started": st["kaggle"].get("since"),
+                                             "finished": now_iso(), "state": "done", "worker": "kaggle-queue"})
         write(st)
     elif k == "complete":
         st = read()

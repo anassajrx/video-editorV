@@ -12,7 +12,8 @@ type Status = {
   cut?: { folder_id?: string; decisions?: string; to_omni?: string; from_omni?: string; clips?: number };
   post?: { folder_id?: string; compare?: string | null };
   job?: { options?: { omni?: boolean; background?: boolean } };
-  kaggle?: { kernel?: string; status?: string; since?: string; started?: string; checked?: string };
+  kaggle?: { kernel?: string; status?: string; since?: string; started?: string; checked?: string; url?: string };
+  github?: { run_id?: string; url?: string; workflow?: string } | null;
   log?: { t: string; stage?: string; level?: string; msg: string }[];
 };
 
@@ -238,6 +239,12 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
       </div>
       <div className={`bar big ${indet ? "indet" : ""}`} style={{ marginTop: 12 }}><i style={{ width: `${st.percent || 0}%` }} /></div>
       <div className="msg">{st.message}</div>
+      {(st.kaggle?.url || st.github?.url) && (
+        <div className="links">
+          {st.kaggle?.url && <a href={st.kaggle.url} target="_blank" rel="noreferrer">Voir le notebook sur Kaggle ↗</a>}
+          {st.github?.url && <a href={st.github.url} target="_blank" rel="noreferrer">Voir l'exécution sur GitHub ↗</a>}
+        </div>
+      )}
 
       {queued && (
         <div className="alert queue">

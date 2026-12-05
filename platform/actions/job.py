@@ -37,6 +37,9 @@ def main():
         opts = json.loads(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else {}
         st = {"slug": slug, "video": {"id": vid, "name": name}, "job": {"slug": slug, "video_file_id": vid, "options": opts}, "stage": "queued", "state": "waiting",
               "message": "Waiting for a Kaggle GPU", "percent": 0, "created": now_iso(), "heartbeat": now_iso(), "history": []}
+        if os.environ.get("GITHUB_RUN_ID"):
+            st["github"] = {"run_id": os.environ["GITHUB_RUN_ID"], "workflow": os.environ.get("GITHUB_WORKFLOW"),
+                            "url": f"https://github.com/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ['GITHUB_RUN_ID']}"}
         d.write_text("status.json", folder, json.dumps(st, ensure_ascii=False, indent=1))
         print(json.dumps({"slug": slug, "job_folder_id": folder, "video_file_id": vid}))
     elif cmd in ("set", "fail"):
@@ -48,6 +51,9 @@ def main():
             st.update({"state": "error", "error": sys.argv[3][-4000:]})
             st.setdefault("history", []).append({"stage": st.get("stage"), "finished": now_iso(), "state": "error"})
         st["heartbeat"] = now_iso()
+        if os.environ.get("GITHUB_RUN_ID"):
+            st["github"] = {"run_id": os.environ["GITHUB_RUN_ID"], "workflow": os.environ.get("GITHUB_WORKFLOW"),
+                            "url": f"https://github.com/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ['GITHUB_RUN_ID']}"}
         d.write_text("status.json", folder, json.dumps(st, ensure_ascii=False, indent=1), fid=fid)
     else:
         sys.exit(__doc__)

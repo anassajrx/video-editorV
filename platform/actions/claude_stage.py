@@ -97,6 +97,7 @@ def run_claude(prompt, st, first_step, budget_min):
     if os.path.exists(PROGRESS_FILE):
         os.remove(PROGRESS_FILE)
     st.update(first_step, message="Claude is starting")
+    st.console("claude -p (Claude Code, your Pro subscription) started")
     stop = threading.Event()
 
     def watch():
@@ -124,6 +125,8 @@ def run_claude(prompt, st, first_step, budget_min):
             continue
         if ev.get("type") == "assistant":
             for c in ev.get("message", {}).get("content", []):
+                if c.get("type") == "text" and c.get("text", "").strip():
+                    st.console("Claude: " + c["text"].strip().replace("\n", " ")[:380])  # private Drive only, not printed
                 if c.get("type") == "tool_use":
                     inp = c.get("input", {})
                     what = inp.get("description") or os.path.basename(str(inp.get("file_path") or "")) or ""
@@ -133,6 +136,8 @@ def run_claude(prompt, st, first_step, budget_min):
                     print(msg, flush=True)  # tool names/commands only, never transcript text
                     st.update(st.st["current"] or first_step, message=msg)
                     st.log(msg)
+                    cmd = str(inp.get("command") or "").strip().split("\n")[0][:300]
+                    st.console(f"$ {cmd}" if cmd else msg)
         elif ev.get("type") == "result":
             result = ev
         if time.time() - t0 > budget_min * 60:
@@ -312,6 +317,8 @@ def stage_final(d, st, job, slug, folder):
             st.update("render", message="Audio rendered, joining")
         tail = (tail + [line.rstrip()])[-40:]
         print(line, end="", flush=True)
+        if "objectFit" not in line:
+            st.console(line)
     if pr.wait() != 0:
         raise RuntimeError("Render failed:\n" + "\n".join(tail))
     st.finish_step("render")
@@ -351,6 +358,7 @@ def main():
     def run_stage(name, fn):
         b = json.loads(d.read_text(d.find("status.json", folder)))
         st = Status(d, folder, name, STAGES[name], base=b, worker="github")
+        st.start_machine_monitor()
         try:
             return fn(d, st, job, slug, folder)
         except BaseException as e:  # noqa: BLE001

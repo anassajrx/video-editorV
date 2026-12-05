@@ -11,13 +11,21 @@ on:
   push:
     branches: ["claude/**"]
     paths: ["platform/test-job.json"]
+  workflow_call:  # used by ve-e2e.yml
+    inputs:
+      video_file_id: {type: string, required: true}
+      slug: {type: string, required: false, default: ""}
+      job_folder_id: {type: string, required: false, default: ""}
+      options: {type: string, required: false, default: "{}"}
+    outputs:
+      folder: {value: "${{ jobs.prep.outputs.folder }}"}
 
 concurrency: {group: ve-kaggle, cancel-in-progress: false}  # one Kaggle prep at a time (same kernel)
 
 jobs:
   prep:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 360  # GitHub's maximum; Kaggle's GPU waiting line was up to 3 h 48
     outputs:
       folder: ${{ steps.job.outputs.folder }}
     env:
@@ -36,7 +44,7 @@ jobs:
       - name: Job
         id: job
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ -z "${{ inputs.video_file_id }}" ]; then  # push test: platform/test-job.json
             VID=$(python3 -c "import json;print(json.load(open('platform/test-job.json'))['video_file_id'])")
             SLUG=$(python3 -c "import json;print(json.load(open('platform/test-job.json')).get('slug',''))")
             OPTS=$(python3 -c "import json;print(json.dumps(json.load(open('platform/test-job.json')).get('options',{})))")
@@ -48,6 +56,7 @@ jobs:
             JOB=$(python3 platform/actions/job.py create "$VID" "$SLUG" "$OPTS")
           else
             JOB=$(python3 -c "import json,sys;print(json.dumps({'slug':sys.argv[1],'job_folder_id':sys.argv[2],'video_file_id':sys.argv[3]}))" "$SLUG" "$FOLDER" "$VID")
+            python3 platform/actions/job.py set "$FOLDER" '{"stage": "prep", "state": "waiting", "error": null, "message": "GitHub started: sending the notebook to Kaggle"}'
           fi
           JOB=$(python3 -c "import json,sys;j=json.loads(sys.argv[1]);j['options']=json.loads(sys.argv[2] or '{}');print(json.dumps(j))" "$JOB" "$OPTS")
           echo "job=$JOB" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,92 @@
+name: ve-e2e
+# Full end-to-end test, no human: upload a video + a background into Drive, run prep -> takes -> Omni (simulated)
+# -> background (Kaggle) -> storyboard -> Accept (simulated) -> final -> checks. Start: push platform/e2e.json.
+on:
+  workflow_dispatch:
+    inputs:
+      source_video_id: {description: "Drive id of a test video", required: true}
+      options: {description: "JSON options", required: false, default: '{"background": true, "omni": true, "context": "test e2e"}'}
+  push:
+    branches: ["claude/**"]
+    paths: ["platform/e2e.json"]
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      folder: ${{ steps.s.outputs.folder }}
+      video: ${{ steps.s.outputs.video }}
+      slug: ${{ steps.s.outputs.slug }}
+    env:
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null && pip install -q requests
+      - id: s
+        name: Upload the test video + background into Drive, create the job like the website
+        run: |
+          SRC="${{ inputs.source_video_id }}"; OPTS='${{ inputs.options }}'
+          if [ -z "$SRC" ]; then
+            SRC=$(python3 -c "import json;print(json.load(open('platform/e2e.json'))['source_video_id'])")
+            OPTS=$(python3 -c "import json;print(json.dumps(json.load(open('platform/e2e.json'))['options']))")
+          fi
+          python3 platform/actions/e2e.py setup "$SRC" "$OPTS" | tee /tmp/setup.txt
+          JOB=$(tail -1 /tmp/setup.txt)
+          for k in slug job_folder_id video_file_id; do
+            echo "$k=$(python3 -c "import json,sys;print(json.loads(sys.argv[1])[sys.argv[2]])" "$JOB" "$k")"
+          done | sed -e 's/^job_folder_id=/folder=/' -e 's/^video_file_id=/video=/' >> "$GITHUB_OUTPUT"
+
+  prep:  # Kaggle prep, then (same as the website) the Claude takes stage; with Omni it stops at "omni"
+    needs: setup
+    uses: ./.github/workflows/ve-prep.yml
+    with: {video_file_id: "${{ needs.setup.outputs.video }}", slug: "${{ needs.setup.outputs.slug }}", job_folder_id: "${{ needs.setup.outputs.folder }}"}
+    secrets: inherit
+
+  omni:  # plays the user's Omni Flash part
+    needs: [setup, prep]
+    runs-on: ubuntu-latest
+    env:
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null && pip install -q requests
+      - run: python3 platform/actions/e2e.py omni "${{ needs.setup.outputs.folder }}"
+
+  post:  # = the website's Continue: Kaggle (Omni join + background) then the Claude storyboard
+    needs: [setup, omni]
+    uses: ./.github/workflows/ve-claude.yml
+    with: {stage: post, job_folder_id: "${{ needs.setup.outputs.folder }}"}
+    secrets: inherit
+
+  accept:  # = the website's Accept
+    needs: [setup, post]
+    runs-on: ubuntu-latest
+    env:
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q requests && python3 platform/actions/e2e.py accept "${{ needs.setup.outputs.folder }}"
+
+  final:
+    needs: [setup, accept]
+    uses: ./.github/workflows/ve-claude.yml
+    with: {stage: final, job_folder_id: "${{ needs.setup.outputs.folder }}"}
+    secrets: inherit
+
+  verify:
+    needs: [setup, final]
+    runs-on: ubuntu-latest
+    env:
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null && pip install -q requests
+      - run: python3 platform/actions/e2e.py verify "${{ needs.setup.outputs.folder }}"

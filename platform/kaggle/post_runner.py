@@ -34,6 +34,7 @@ def main(job):
     base = json.loads(d.read_text(sid)) if sid else {}
     job["options"] = {**(base.get("job") or {}).get("options", {}), **(job.get("options") or {})}
     st = Status(d, folder, "post", STEPS, base=base, worker="kaggle")
+    st.start_machine_monitor()
     try:
         run(job, d, st, here)
     except BaseException as e:  # noqa: BLE001
@@ -49,6 +50,7 @@ def run_logged(cmd, st, label):
     tail = []
     for line in pr.stdout:
         print(line, end="", flush=True)
+        st.console(line)
         line = line.rstrip()
         if line:
             tail = (tail + [line])[-30:]
@@ -136,7 +138,8 @@ def run(job, d, st, here):
         from bg_swap import swap
         out, compare = swap(cur, bg_file, os.path.join(RES, "background_files"),
                             has_me=bool(opts.get("background_has_me", True)),
-                            progress=lambda s, a=None, b=None, u="", m=None: (st.update(s, a, b, u, message=m), m and st.log(f"background: {m}")))
+                            progress=lambda s, a=None, b=None, u="", m=None: (st.update(s, a, b, u, message=m), m and st.log(f"background: {m}"),
+                                                               st.console(f"[{s}] {m}" if m else f"[{s}] {a}/{b} {u}") if (m or (a and b and int(a) % 150 == 0)) else None))
         # frame-exact with the cut, voice from the cut/Omni video (captions are timed on these frames)
         want, got_n = frames_of(cur), frames_of(str(out))
         if got_n != want:

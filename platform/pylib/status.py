@@ -5,6 +5,9 @@ file at most every 3 s when something changed, and every 20 s otherwise (heartbe
 when the heartbeat is older than 2 min).
 """
 import json
+import os
+import shutil
+import subprocess
 import threading
 import time
 from datetime import datetime, timezone
@@ -12,6 +15,29 @@ from datetime import datetime, timezone
 
 def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def machine_stats():
+    """Real numbers of the machine doing the work (GPU via nvidia-smi, RAM, CPU load, disk)."""
+    m = {"t": now_iso(), "cpus": os.cpu_count()}
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10).stdout.strip()
+        if out:
+            g = [x.strip() for x in out.splitlines()[0].split(",")]
+            m["gpu"] = {"name": g[0], "util": int(g[1]), "mem_used_mb": int(g[2]), "mem_total_mb": int(g[3]), "temp_c": int(g[4])}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        mi = dict(line.split(":", 1) for line in open("/proc/meminfo"))
+        tot, avail = int(mi["MemTotal"].split()[0]), int(mi["MemAvailable"].split()[0])
+        m["ram_used_gb"], m["ram_total_gb"] = round((tot - avail) / 1048576, 1), round(tot / 1048576, 1)
+        m["load"] = round(os.getloadavg()[0], 2)
+        du = shutil.disk_usage("/kaggle/working" if os.path.isdir("/kaggle/working") else "/")
+        m["disk_used_gb"], m["disk_total_gb"] = round(du.used / 1e9, 1), round(du.total / 1e9, 1)
+    except Exception:  # noqa: BLE001
+        pass
+    return m
 
 
 class Status:
@@ -26,7 +52,14 @@ class Status:
                    "current": None, "percent": 0.0, "eta_s": None, "stage_started": now_iso()})
         st.setdefault("history", [])
         st.setdefault("log", [])
-        st.pop("kaggle", None)  # the queue info is only for the waiting time before this stage started
+        st.setdefault("console", [])
+        st["machine"] = None
+        if isinstance(st.get("kaggle"), dict):  # keep the notebook link, drop the queue state
+            st["kaggle"] = {k: v for k, v in st["kaggle"].items() if k in ("kernel", "url")}
+        run = os.environ.get("GITHUB_RUN_ID")
+        if run:  # the website checks this run when the heartbeat stops (cancelled / crashed before writing)
+            st["github"] = {"run_id": run, "url": f"https://github.com/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{run}",
+                            "workflow": os.environ.get("GITHUB_WORKFLOW")}
         self.st, self.lock, self.dirty, self.last_write = st, threading.Lock(), True, 0.0
         self._t0 = {}
         self._stop = threading.Event()
@@ -71,6 +104,28 @@ class Status:
                                                          "msg": line[:300]}])[-60:]
             self.dirty = True
 
+    def console(self, line):
+        """Raw output line (the 'notebook output' view on the website). Last 200 lines across stages."""
+        line = str(line).rstrip("\n")
+        if not line.strip():
+            return
+        with self.lock:
+            c = self.st.setdefault("console", [])
+            c.append({"t": now_iso(), "s": self.st.get("stage"), "m": line[:400]})
+            del c[:-200]
+            self.dirty = True
+
+    def start_machine_monitor(self, interval=10):
+        """GPU / RAM / CPU / disk every `interval` s into status.machine."""
+        def loop():
+            while not self._stop.is_set():
+                m = machine_stats()
+                with self.lock:
+                    self.st["machine"] = m
+                    self.dirty = True
+                self._stop.wait(interval)
+        threading.Thread(target=loop, daemon=True).start()
+
     def finish_step(self, sid):
         with self.lock:
             s = self._step(sid)
@@ -106,7 +161,8 @@ class Status:
                 elif s["state"] == "pending":
                     s["state"] = "skipped"
             self.st.update({"state": state, "message": message, "percent": 100.0, "eta_s": None, "current": None})
-            self.st["history"].append({"stage": self.st["stage"], "finished": now_iso(), "state": state})
+            self.st["history"].append({"stage": self.st["stage"], "started": self.st.get("stage_started"), "finished": now_iso(),
+                                       "state": state, "worker": self.st.get("worker")})
             if next_stage:
                 self.st["next_stage"] = next_stage
         self.close()
@@ -119,7 +175,8 @@ class Status:
             self.st.update({"state": "error", "error": str(error)[-4000:], "eta_s": None})
             self.st["log"] = (self.st.get("log", []) + [{"t": now_iso(), "stage": self.st.get("stage"), "level": "error",
                                                          "msg": str(error).strip().splitlines()[-1][:300] if str(error).strip() else "error"}])[-60:]
-            self.st["history"].append({"stage": self.st["stage"], "finished": now_iso(), "state": "error"})
+            self.st["history"].append({"stage": self.st["stage"], "started": self.st.get("stage_started"), "finished": now_iso(),
+                                       "state": "error", "worker": self.st.get("worker")})
         self.close()
 
     # ---------- writing ----------

@@ -64,6 +64,7 @@ def main(job):
     if base and isinstance(base.get("job"), dict):  # options saved by the website (context, script...) live in Drive
         job["options"] = {**base["job"].get("options", {}), **(job.get("options") or {})}
     st = Status(d, folder, "prep", STEPS, base=base, worker="kaggle")
+    st.start_machine_monitor()
     try:
         run(job, d, st, here)
     except BaseException as e:  # noqa: BLE001
@@ -107,6 +108,7 @@ def run(job, d, st, here):
                 st.update(p["step"], p.get("done"), p.get("total"), p.get("unit") or "")
             continue
         print(line, end="", flush=True)
+        st.console(line)
         tail = (tail + [line.rstrip()])[-60:]
         if "] " in line and line.startswith("["):  # colab_prep log() lines -> message + journal on the website
             msg = line.split("] ", 1)[1].strip()[:200]
