@@ -19,7 +19,7 @@ jobs:
       GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - run: pip install -q requests six kaggle
+      - run: pip install -q requests six kaggle numpy
       - name: ffmpeg (only to add a frame)
         run: |
           if grep -q '"frame": *true' platform/diag.json; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; fi
@@ -48,8 +48,8 @@ jobs:
               import subprocess
               cf = st["cut"]["folder_id"]
               d.download(d.find("edit_cut.mp4", cf), "/tmp/edit_cut.mp4")
-              dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "/tmp/edit_cut.mp4"], capture_output=True, text=True).stdout)
-              subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{dur * 0.3:.2f}", "-i", "/tmp/edit_cut.mp4", "-frames:v", "1", "-q:v", "2", "/tmp/frame-video.jpg"], check=True)
+              from still_frame import extract
+              print(f"still frame at {extract('/tmp/edit_cut.mp4', '/tmp/frame-video.jpg'):.2f} s")
               st["cut"]["frame"] = d.upload("/tmp/frame-video.jpg", cf, mime="image/jpeg")
               d.write_text("status.json", folder, json.dumps(st, ensure_ascii=False, indent=1), fid=sid)
               print("frame added")

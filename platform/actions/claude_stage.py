@@ -292,12 +292,10 @@ def stage_cut(d, st, job, slug, folder):
         info.update(omni_folder=om, to_omni=to, from_omni=d.folder("from_omni", om), clips=len(clips))
     need_bg = bool(opts.get("background")) and not opts.get("background_file_id")
     if need_bg or opts.get("omni"):  # a frame of the video: for the image AI (new look for Omni) and/or the new background
-        mid = max(0.0, float(json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json",
-                                                       os.path.join(res, "edit_cut.mp4")], capture_output=True, text=True).stdout)
-                                     ["format"]["duration"]) * 0.3)
+        from still_frame import extract  # the stillest, sharpest moment: hands at rest, no motion blur
         frame = os.path.join(res, "frame-video.jpg")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{mid:.2f}", "-i", os.path.join(res, "edit_cut.mp4"), "-frames:v", "1",
-                        "-q:v", "2", frame], check=True)
+        t = extract(os.path.join(res, "edit_cut.mp4"), frame)
+        st.log(f"frame for the new look / background: {t:.1f} s (the stillest moment)")
         info["frame"] = d.upload(frame, cutf, mime="image/jpeg")
         if need_bg:  # "Change background" without an image yet: a folder to drop it
             info.update(background_folder=d.folder("background", cutf), background_frame=info["frame"])
