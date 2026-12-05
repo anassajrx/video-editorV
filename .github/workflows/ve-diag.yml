@@ -41,6 +41,15 @@ jobs:
           sid = d.find("status.json", folder)
           st = json.loads(d.read_text(sid))
           cfg = json.load(open("platform/diag.json"))
+          if cfg.get("frame") and st.get("cut", {}).get("folder_id"):  # add a video frame to an existing cut (older jobs)
+              import subprocess
+              cf = st["cut"]["folder_id"]
+              d.download(d.find("edit_cut.mp4", cf), "/tmp/edit_cut.mp4")
+              dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "/tmp/edit_cut.mp4"], capture_output=True, text=True).stdout)
+              subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{dur * 0.3:.2f}", "-i", "/tmp/edit_cut.mp4", "-frames:v", "1", "-q:v", "2", "/tmp/frame-video.jpg"], check=True)
+              st["cut"]["frame"] = d.upload("/tmp/frame-video.jpg", cf, mime="image/jpeg")
+              d.write_text("status.json", folder, json.dumps(st, ensure_ascii=False, indent=1), fid=sid)
+              print("frame added")
           if cfg.get("stop"):  # mark a job as stopped (and its queued Kaggle run as abandoned: it exits at once if it starts)
               from status import now_iso
               st.update({"state": "error", "error": cfg["stop"], "abandoned_kernel": cfg.get("abandon"), "heartbeat": now_iso()})

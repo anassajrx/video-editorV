@@ -9,7 +9,7 @@ type Status = {
   heartbeat?: string; steps?: Step[]; current?: string | null; video?: { name?: string; id?: string };
   storyboard?: { folder_id?: string; png?: string; md?: string }; final?: { folder_id?: string; video?: string; preview?: string };
   prep?: { orientation?: string; duration_s?: number }; history?: { stage: string; state: string }[];
-  cut?: { folder_id?: string; decisions?: string; to_omni?: string; from_omni?: string; clips?: number; background_folder?: string; background_frame?: string };
+  cut?: { folder_id?: string; decisions?: string; to_omni?: string; from_omni?: string; clips?: number; background_folder?: string; background_frame?: string; frame?: string };
   post?: { folder_id?: string; compare?: string | null };
   job?: { options?: { omni?: boolean; background?: boolean; background_file_id?: string | null; background_later?: boolean } };
   kaggle?: { kernel?: string; status?: string; since?: string; started?: string; checked?: string; url?: string };
@@ -198,6 +198,36 @@ function label(stage?: string, state?: string) {
   return n ? `${n}${state === "waiting" ? " · en attente" : ""}` : stage || "…";
 }
 
+const LOOK_IMAGE_PROMPT = `Edit this photo. Keep it vertical 9:16 with the SAME framing, camera angle, lens and light direction.
+The person's FACE must stay EXACTLY as it is: do not change, retouch, beautify, smooth, reshape or regenerate the face, skin, eyes, eyebrows, beard, hair, expression or head position in any way. Keep the same pose, hands, body shape and proportions.
+Change ONLY these three things:
+1. Clothes: a clean, well-fitted plain crew-neck sweater or t-shirt in a solid neutral color (black, charcoal or navy), no logo, no text.
+2. Background: a minimalist modern studio: warm off-white / light beige walls, soft diffused light, a few green plants (a monstera and a small potted plant), clean and uncluttered, slight natural depth of field.
+3. Chair: if a chair is visible, replace it with a modern black ergonomic office chair (mesh back, headrest) in the same position.
+Photorealistic, natural colors, no extra people, no text, no watermark.`;
+
+const LOOK_OMNI_PROMPT = `Use the reference image as the target look. Apply to this video the SAME clothes, the SAME background (minimalist studio with green plants) and the SAME ergonomic chair as in the reference image, identical and stable in every frame.
+Do NOT change the person's face in any way: keep the face, expression, lip movements, eye movements, blinks, skin, beard and hair exactly as in the original video. No retouching, no face replacement, no re-animation of the face.
+Keep the original framing, camera position, body movements, hand gestures and timing exactly: same length and same speed as the input video.
+Only the clothes, the background and the chair change. No text, no logo, no extra objects or people.`;
+
+function PromptBox({ title, k, def }: { title: string; k: string; def: string }) {
+  const [v, setV] = useState(def);
+  const [ok, setOk] = useState("");
+  useEffect(() => { try { const x = localStorage.getItem(k); if (x) setV(x); } catch { /* private mode */ } }, [k]);
+  const save = (x: string) => { setV(x); try { localStorage.setItem(k, x); } catch { /* ignore */ } };
+  return (
+    <div className="prompt">
+      <div className="row"><b>{title}</b>
+        <button className="btn ghost" onClick={async () => { try { await navigator.clipboard.writeText(v); setOk("Copié ✓"); } catch { setOk("Sélectionne le texte et copie-le"); } setTimeout(() => setOk(""), 2500); }}>Copier</button>
+        {v !== def && <button className="btn ghost" onClick={() => save(def)}>Texte d&apos;origine</button>}
+        <span className="m">{ok}</span>
+      </div>
+      <textarea className="input" rows={7} value={v} onChange={(e) => save(e.target.value)} />
+    </div>
+  );
+}
+
 function Detail({ id, st, err }: { id: string; st: Status | null; err: string }) {
   const [notes, setNotes] = useState("");
   const [bgNow, setBgNow] = useState("");
@@ -333,12 +363,24 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
           <h3>À toi de jouer</h3>
           {st.cut?.to_omni && (
             <div className="todo">
-              <b>Omni Flash : {st.cut.clips ?? ""} clips de 15 s max</b>
+              <b>1. Ton nouveau look (image IA)</b>
+              <ol>
+                <li>Télécharge cette image de ta vidéo{st.cut.frame ? <> : <a href={`https://drive.google.com/file/d/${st.cut.frame}/view`} target="_blank" rel="noreferrer">🖼 Image de ta vidéo ↗</a></> : " (fais une capture du début de clip_01)"}.</li>
+                <li>Donne-la à ton générateur d&apos;images avec le prompt 1 : il change tenue, fond et chaise, sans toucher ton visage.</li>
+              </ol>
+              {st.cut.frame && <img className="frame-img" alt="image de ta vidéo" src={`https://drive.google.com/thumbnail?id=${st.cut.frame}&sz=w800`} />}
+              <PromptBox title="Prompt 1 : générateur d'images" k="ve-prompt-look-image" def={LOOK_IMAGE_PROMPT} />
+            </div>
+          )}
+          {st.cut?.to_omni && (
+            <div className="todo">
+              <b>2. Omni Flash : {st.cut.clips ?? ""} clips de 15 s max</b>
               <ol>
                 <li>Ouvre <a href={`https://drive.google.com/drive/folders/${st.cut.to_omni}`} target="_blank" rel="noreferrer">📂 Clips à modifier ↗</a> et télécharge clip_01.mp4, clip_02.mp4…</li>
-                <li>Modifie chaque clip dans Omni Flash (ta tenue…).</li>
+                <li>Dans Omni Flash, pour chaque clip : le clip + l&apos;image générée en référence + le prompt 2.</li>
                 <li>Dépose chaque résultat dans {st.cut.from_omni ? <a href={`https://drive.google.com/drive/folders/${st.cut.from_omni}`} target="_blank" rel="noreferrer">📥 Dépose tes clips Omni ici ↗</a> : "from_omni"} avec le <b>même nom</b> (clip_01.mp4…). Un clip non modifié garde l&apos;original ; le son ne compte pas (ta vraie voix est remise).</li>
               </ol>
+              <PromptBox title="Prompt 2 : Omni Flash (clip + image de référence)" k="ve-prompt-look-omni" def={LOOK_OMNI_PROMPT} />
             </div>
           )}
           {st.cut?.background_folder && (

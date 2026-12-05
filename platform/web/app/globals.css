@@ -125,3 +125,8 @@ textarea.input { resize: vertical; min-height: 70px; }
 .section .todo ol { margin: 8px 0 0 18px; padding: 0; line-height: 1.8; }
 .section .todo a { font-weight: 600; }
 .frame-img { display: block; max-width: 220px; border-radius: 10px; margin: 6px 0 10px; }
+
+.prompt { margin: 10px 0 4px; }
+.prompt .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.prompt .row .btn { padding: 4px 12px; }
+.prompt textarea { font-size: 13px; line-height: 1.5; }
