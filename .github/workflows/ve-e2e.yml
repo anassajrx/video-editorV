@@ -41,7 +41,7 @@ jobs:
   prep:  # Kaggle prep, then (same as the website) the Claude takes stage; with Omni it stops at "omni"
     needs: setup
     uses: ./.github/workflows/ve-prep.yml
-    with: {video_file_id: "${{ needs.setup.outputs.video }}", slug: "${{ needs.setup.outputs.slug }}", job_folder_id: "${{ needs.setup.outputs.folder }}"}
+    with: {video_file_id: "${{ needs.setup.outputs.video }}", slug: "${{ needs.setup.outputs.slug }}", job_folder_id: "${{ needs.setup.outputs.folder }}", queue_max_min: "200"}
     secrets: inherit
 
   omni:  # plays the user's Omni Flash part
@@ -59,7 +59,7 @@ jobs:
   post:  # = the website's Continue: Kaggle (Omni join + background) then the Claude storyboard
     needs: [setup, omni]
     uses: ./.github/workflows/ve-claude.yml
-    with: {stage: post, job_folder_id: "${{ needs.setup.outputs.folder }}"}
+    with: {stage: post, job_folder_id: "${{ needs.setup.outputs.folder }}", queue_max_min: "200"}
     secrets: inherit
 
   accept:  # = the website's Accept

@@ -17,6 +17,7 @@ on:
       slug: {type: string, required: false, default: ""}
       job_folder_id: {type: string, required: false, default: ""}
       options: {type: string, required: false, default: "{}"}
+      queue_max_min: {type: string, required: false, default: "60"}  # the e2e test waits longer for Kaggle's GPU line
     outputs:
       folder: {value: "${{ jobs.prep.outputs.folder }}"}
 
@@ -36,6 +37,7 @@ jobs:
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
       KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
       VE_REF: ${{ github.ref_name }}
+      VE_KAGGLE_QUEUE_MAX_MIN: ${{ inputs.queue_max_min || '60' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
