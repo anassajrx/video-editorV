@@ -9,18 +9,19 @@ type Status = {
   heartbeat?: string; steps?: Step[]; current?: string | null; video?: { name?: string; id?: string };
   storyboard?: { folder_id?: string; png?: string; md?: string }; final?: { folder_id?: string; video?: string; preview?: string };
   prep?: { orientation?: string; duration_s?: number }; history?: { stage: string; state: string }[];
-  cut?: { folder_id?: string; decisions?: string; to_omni?: string; from_omni?: string; clips?: number };
+  cut?: { folder_id?: string; decisions?: string; to_omni?: string; from_omni?: string; clips?: number; background_folder?: string; background_frame?: string };
   post?: { folder_id?: string; compare?: string | null };
-  job?: { options?: { omni?: boolean; background?: boolean } };
+  job?: { options?: { omni?: boolean; background?: boolean; background_file_id?: string | null; background_later?: boolean } };
   kaggle?: { kernel?: string; status?: string; since?: string; started?: string; checked?: string; url?: string };
   github?: { run_id?: string; url?: string; workflow?: string } | null;
   log?: { t: string; stage?: string; level?: string; msg: string }[];
 };
 
-function stagesFor(o?: { omni?: boolean; background?: boolean }): [string, string][] {
+function stagesFor(o?: { omni?: boolean; background?: boolean; background_file_id?: string | null; background_later?: boolean }): [string, string][] {
   const s: [string, string][] = [["prep", "Prep GPU"]];
   if (o?.omni || o?.background) s.push(["cut", "Choix des prises"]);
-  if (o?.omni) s.push(["omni", "Omni Flash (toi)"]);
+  const bgLater = !!o?.background && (!!o?.background_later || !o?.background_file_id);
+  if (o?.omni || bgLater) s.push(["omni", o?.omni && bgLater ? "Omni + fond (toi)" : o?.omni ? "Omni Flash (toi)" : "Ton fond (toi)"]);
   if (o?.omni || o?.background) s.push(["post", o?.background ? "Fond (GPU)" : "Omni (GPU)"]);
   s.push(["storyboard", "Storyboard"], ["review", "Ta validation"], ["final", "Montage final"], ["done", "Terminé"]);
   return s;
@@ -158,7 +159,7 @@ export default function Studio() {
             <label className="toggle"><input type="checkbox" checked={bg} onChange={(e) => setBg(e.target.checked)} /> Changer le fond<span className="soon">MatAnyone 2</span></label>
             {bg && (
               <div style={{ paddingBottom: 8 }}>
-                <input className="input" placeholder="Lien Drive de l'image du nouveau fond" value={bgLink} onChange={(e) => setBgLink(e.target.value)} />
+                <input className="input" placeholder="Lien de l'image (optionnel : sinon après la coupe, avec une image de ta vidéo)" value={bgLink} onChange={(e) => setBgLink(e.target.value)} />
                 <label className="toggle" style={{ borderTop: 0 }}><input type="checkbox" checked={hasMe} onChange={(e) => setHasMe(e.target.checked)} /> Je suis dans cette image (je serai effacé)</label>
               </div>
             )}
@@ -190,7 +191,7 @@ export default function Studio() {
 function label(stage?: string, state?: string) {
   if (state === "error") return "Erreur";
   if (stage === "review" || state === "waiting" && stage === "storyboard") return "En attente de ta validation";
-  if (stage === "omni") return "À toi : clips Omni Flash";
+  if (stage === "omni") return "À toi de jouer (Omni / fond)";
   if (stage === "done") return "Terminé";
   if (stage === "queued") return "En file d'attente";
   const n = ALL.find((s) => s[0] === stage)?.[1];
@@ -199,6 +200,8 @@ function label(stage?: string, state?: string) {
 
 function Detail({ id, st, err }: { id: string; st: Status | null; err: string }) {
   const [notes, setNotes] = useState("");
+  const [bgNow, setBgNow] = useState("");
+  const [bgHasMe, setBgHasMe] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [md, setMd] = useState("");
@@ -325,20 +328,33 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
         </details>
       )}
 
-      {stage === "omni" && st.cut?.to_omni && (
+      {stage === "omni" && (st.cut?.to_omni || st.cut?.background_folder) && (
         <div className="section">
-          <h3>À toi : Omni Flash</h3>
-          <div className="md">{`1. Ouvre « clips à modifier » : ${st.cut.clips ?? ""} clips de 15 s max (clip_01.mp4, clip_02.mp4…).
-2. Modifie chaque clip dans Omni Flash (ta tenue…).
-3. Mets chaque résultat dans « résultats Omni » avec le MÊME nom (clip_01.mp4…).
-   Un clip que tu ne modifies pas garde l'original.
-4. Clique sur Continuer : le GPU recolle les clips avec ta vraie voix${st.job?.options?.background ? ", change le fond" : ""} puis Claude fait le storyboard.`}</div>
-          <div className="links">
-            <a href={`https://drive.google.com/drive/folders/${st.cut.to_omni}`} target="_blank" rel="noreferrer">Clips à modifier</a>
-            {st.cut.from_omni && <a href={`https://drive.google.com/drive/folders/${st.cut.from_omni}`} target="_blank" rel="noreferrer">Résultats Omni (dépose ici)</a>}
-            {st.cut.decisions && <a href={`https://drive.google.com/file/d/${st.cut.decisions}/view`} target="_blank" rel="noreferrer">Prises retenues</a>}
-          </div>
-          <button className="btn wide" disabled={busy} onClick={() => act({ action: "continue" }, "C'est parti : GPU Kaggle")}>Continuer</button>
+          <h3>À toi de jouer</h3>
+          {st.cut?.to_omni && (
+            <div className="todo">
+              <b>Omni Flash : {st.cut.clips ?? ""} clips de 15 s max</b>
+              <ol>
+                <li>Ouvre <a href={`https://drive.google.com/drive/folders/${st.cut.to_omni}`} target="_blank" rel="noreferrer">📂 Clips à modifier ↗</a> et télécharge clip_01.mp4, clip_02.mp4…</li>
+                <li>Modifie chaque clip dans Omni Flash (ta tenue…).</li>
+                <li>Dépose chaque résultat dans {st.cut.from_omni ? <a href={`https://drive.google.com/drive/folders/${st.cut.from_omni}`} target="_blank" rel="noreferrer">📥 Dépose tes clips Omni ici ↗</a> : "from_omni"} avec le <b>même nom</b> (clip_01.mp4…). Un clip non modifié garde l&apos;original ; le son ne compte pas (ta vraie voix est remise).</li>
+              </ol>
+            </div>
+          )}
+          {st.cut?.background_folder && (
+            <div className="todo">
+              <b>Nouveau fond</b>
+              <ol>
+                <li>Télécharge cette image de ta vidéo (même cadrage, 1080×1920) et utilise-la pour créer ton fond{st.cut.background_frame ? <> : <a href={`https://drive.google.com/file/d/${st.cut.background_frame}/view`} target="_blank" rel="noreferrer">🖼 Image de ta vidéo ↗</a></> : ""}.</li>
+                <li>Dépose ton image de fond dans <a href={`https://drive.google.com/drive/folders/${st.cut.background_folder}`} target="_blank" rel="noreferrer">📥 Dépose ton fond ici ↗</a>, ou colle son lien :</li>
+              </ol>
+              {st.cut.background_frame && <img className="frame-img" alt="image de ta vidéo" src={`https://drive.google.com/thumbnail?id=${st.cut.background_frame}&sz=w800`} />}
+              <input className="input" placeholder="…ou le lien Drive de ton image de fond (optionnel)" value={bgNow} onChange={(e) => setBgNow(e.target.value)} />
+              <label className="toggle" style={{ borderTop: 0 }}><input type="checkbox" checked={bgHasMe} onChange={(e) => setBgHasMe(e.target.checked)} /> Je suis dans cette image (je serai effacé)</label>
+            </div>
+          )}
+          {st.cut?.decisions && <div className="links"><a href={`https://drive.google.com/file/d/${st.cut.decisions}/view`} target="_blank" rel="noreferrer">Prises retenues par Claude ↗</a></div>}
+          <button className="btn wide" disabled={busy} onClick={() => act({ action: "continue", background_image: bgNow, background_has_me: bgHasMe }, "C'est parti : GPU Kaggle")}>Continuer</button>
           {msg && <div className="msg">{msg}</div>}
         </div>
       )}

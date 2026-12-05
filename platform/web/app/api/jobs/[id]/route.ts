@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { guard } from "@/lib/auth";
-import { patchStatus, readStatus, trash, writeText } from "@/lib/drive";
+import { fileIdFromLink, list, meta, patchStatus, readStatus, trash, writeText } from "@/lib/drive";
 import { dispatch, runState } from "@/lib/github";
 
 export const dynamic = "force-dynamic";
@@ -57,8 +57,25 @@ export async function POST(req: Request, { params }: Ctx) {
       await trash(id);
       return NextResponse.json({ ok: true });
     }
-    if (b.action === "continue") {  // after the user's Omni Flash clips
-      await patchStatus(id, { github: null, dispatched: new Date().toISOString(), abandoned_kernel: null,  stage: "post", state: "waiting", error: null, message: "Starting a Kaggle GPU for Omni / background", percent: 0 });
+    if (b.action === "continue") {  // after the user's part: Omni Flash clips and/or the background image
+      const job = (st.job || {}) as { options?: Record<string, unknown> };
+      const opts = { ...(job.options || {}) };
+      const cut = (st.cut || {}) as { background_folder?: string };
+      if (opts.background && !opts.background_file_id) {
+        // the image: a link pasted on the page, else the newest image dropped in cut/background
+        let bid = b.background_image ? fileIdFromLink(String(b.background_image)) : null;
+        if (bid) {
+          const bm = await meta(bid);
+          if (!bm.mimeType.startsWith("image/")) return NextResponse.json({ error: `Ce lien n'est pas une image (${bm.mimeType})` }, { status: 400 });
+        } else if (cut.background_folder) {
+          const imgs = await list(`'${cut.background_folder}' in parents and mimeType contains 'image/' and trashed = false`, "files(id,name)", "modifiedTime desc", 5);
+          bid = imgs[0]?.id || null;
+        }
+        if (!bid) return NextResponse.json({ error: "Aucune image de fond : dépose-la dans le dossier « Dépose ton fond ici » (ou colle son lien), puis Continuer." }, { status: 400 });
+        opts.background_file_id = bid;
+        if (typeof b.background_has_me === "boolean") opts.background_has_me = b.background_has_me;
+      }
+      await patchStatus(id, { job: { ...job, options: opts }, github: null, dispatched: new Date().toISOString(), abandoned_kernel: null,  stage: "post", state: "waiting", error: null, message: "Starting a Kaggle GPU for Omni / background", percent: 0 });
       await dispatch("ve-claude.yml", { stage: "post", job_folder_id: id });
       return NextResponse.json({ ok: true });
     }

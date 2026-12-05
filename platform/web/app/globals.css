@@ -120,3 +120,8 @@ textarea.input { resize: vertical; min-height: 70px; }
 .alert.queue .manual { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(196, 181, 253, .25); }
 .alert.queue .manual ol { margin: 8px 0 0 18px; padding: 0; line-height: 1.7; }
 .alert.queue .manual .btn { display: inline-block; padding: 6px 12px; margin-left: 4px; text-decoration: none; }
+
+.section .todo { margin: 10px 0 14px; padding: 12px 14px; border: 1px solid rgba(196, 181, 253, .25); border-radius: 12px; }
+.section .todo ol { margin: 8px 0 0 18px; padding: 0; line-height: 1.8; }
+.section .todo a { font-weight: 600; }
+.frame-img { display: block; max-width: 220px; border-radius: 10px; margin: 6px 0 10px; }

@@ -268,11 +268,25 @@ def stage_cut(d, st, job, slug, folder):
             d.upload(p, to, on_progress=lambda a, b, s0=sent: st.update("upload", s0 + a, total, "bytes"))
             sent += os.path.getsize(p)
         info.update(omni_folder=om, to_omni=to, from_omni=d.folder("from_omni", om), clips=len(clips))
+    need_bg = bool(opts.get("background")) and not opts.get("background_file_id")
+    if need_bg:  # "Change background" without an image yet: give the user a frame to make one, and a folder to drop it
+        bgf = d.folder("background", cutf)
+        mid = max(0.0, float(json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json",
+                                                       os.path.join(res, "edit_cut.mp4")], capture_output=True, text=True).stdout)
+                                     ["format"]["duration"]) * 0.3)
+        frame = os.path.join(res, "frame-for-background.jpg")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{mid:.2f}", "-i", os.path.join(res, "edit_cut.mp4"), "-frames:v", "1",
+                        "-q:v", "2", frame], check=True)
+        info.update(background_folder=bgf, background_frame=d.upload(frame, cutf, mime="image/jpeg"))
     st.finish_step("upload")
     st.st["cut"] = info
-    if opts.get("omni"):
-        st.done(state="waiting", message=f"{len(clips)} clips ready for Omni Flash: edit them, put the results in "
-                                         "from_omni (same names), then click Continue")
+    if opts.get("omni") or need_bg:
+        todo = []
+        if opts.get("omni"):
+            todo.append(f"{len(clips)} clips ready for Omni Flash (edit them, put the results in from_omni with the same names)")
+        if need_bg:
+            todo.append("a frame of your video is ready to make your new background (drop the image in cut/background)")
+        st.done(state="waiting", message="Your turn: " + "; ".join(todo) + ", then click Continue")
         st.st["stage"] = "omni"
         st.flush(force=True)
         return "omni"
