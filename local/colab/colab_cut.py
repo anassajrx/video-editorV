@@ -117,13 +117,20 @@ if args.omni:
             q = min(cand, key=lambda x: db(x - 0.03, x + 0.03))
             cuts_at.append(round(q * FPS) / FPS)
     cuts_at.append(total)
+    # frame-exact boundaries: each clip gets fb[k+1]-fb[k] frames, so the clips add up to the cut's REAL frame count
+    # (rounding each clip on its own drifted by a few frames -> the Omni join was refused)
+    n_out = int(sh(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames",
+                    "-of", "csv=p=0", OUT]).stdout.strip())
+    fb = [0] + [round(x * FPS) for x in cuts_at[1:-1]] + [n_out]
+    fb = [f for i, f in enumerate(fb) if i == 0 or i == len(fb) - 1 or fb[i - 1] < f < n_out]
+    cuts_at = [f / FPS for f in fb]
     odir = os.path.join(RES, "omni", "to_omni")
     os.makedirs(odir, exist_ok=True)
     os.makedirs(os.path.join(RES, "omni", "from_omni"), exist_ok=True)
     plan = []
     for k, (a, b) in enumerate(zip(cuts_at, cuts_at[1:]), 1):
         name = f"clip_{k:02d}"
-        frames = round((b - a) * FPS)
+        frames = round(b * FPS) - round(a * FPS)
         dst = os.path.join(odir, f"{name}.mp4")
         sh(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.4f}", "-i", OUT, "-t", f"{b - a:.4f}", "-frames:v", str(frames),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",

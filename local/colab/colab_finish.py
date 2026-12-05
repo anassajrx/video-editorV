@@ -55,6 +55,13 @@ if args.mode == "join":
     w, h, fps = plan["width"], plan["height"], plan["fps"]
     src_dir, orig_dir = os.path.join(RES, "omni", "from_omni"), os.path.join(RES, "omni", "to_omni")
     lst, used = [], 0
+    want = frames_of(os.path.join(RES, "edit_cut.mp4"))
+    diff = want - sum(c["frames"] for c in plan["clips"])
+    if diff:  # older plans rounded each clip on its own: the last clip absorbs the small difference
+        if abs(diff) > 15 or plan["clips"][-1]["frames"] + diff < 1:
+            raise SystemExit(f"omni_plan.json has {want - diff} frames, edit_cut.mp4 has {want}: plan does not match the cut.")
+        plan["clips"][-1]["frames"] += diff
+        log(f"plan off by {diff:+d} frame(s): last clip adjusted to match edit_cut.mp4 exactly")
     for c in plan["clips"]:
         got = [f for f in glob.glob(os.path.join(src_dir, c["name"] + ".*")) if not f.endswith(".json")]
         src = got[0] if got else os.path.join(orig_dir, c["name"] + ".mp4")
