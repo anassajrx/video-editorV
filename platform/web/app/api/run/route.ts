@@ -24,7 +24,18 @@ export async function POST(req: Request) {
       const bm = await meta(bgId);
       if (!bm.mimeType.startsWith("image/")) return NextResponse.json({ error: `The background link is not an image (${bm.mimeType})` }, { status: 400 });
     }
+    const micId = b.mic ? fileIdFromLink(String(b.mic)) : null;
+    if (b.mic && !micId) return NextResponse.json({ error: "Son séparé : choisis le fichier audio ou colle son lien Drive" }, { status: 400 });
+    let micName: string | null = null;
+    if (micId) {
+      const mm = await meta(micId);
+      const okExt = /\.(wav|m4a|mp3|aac|flac|ogg|opus|aif|aiff)$/i.test(mm.name);
+      if (!mm.mimeType.startsWith("audio/") && !okExt) return NextResponse.json({ error: `Le son séparé n'est pas un fichier audio (${mm.name})` }, { status: 400 });
+      micName = mm.name;
+    }
     const options = {
+      mic_file_id: micId,
+      mic_name: micName,
       context: String(b.context || "").slice(0, 500),
       script: String(b.script || "").slice(0, 20000),
       background,

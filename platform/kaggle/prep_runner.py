@@ -87,13 +87,25 @@ def run(job, d, st, here):
     name = m["name"] if m["name"].lower().endswith(VIDEO_EXT) else m["name"] + ".mp4"
     st.log(f"Kaggle GPU running: {subprocess.run(['nvidia-smi', '-L'], capture_output=True, text=True).stdout.strip()[:120] or 'NO GPU'}")
     st.update("download", 0, int(m.get("size", 0)), "bytes", message=f"Downloading {m['name']}")
-    d.download(job["video_file_id"], os.path.join(raw, name), on_progress=lambda a, b: st.update("download", a, b, "bytes"))
+    opts = job.get("options", {})
+    mic_name = None
+    if opts.get("mic_file_id"):  # separate mic recording: synced to the video by colab_prep (--mic), like in Colab
+        mm = d.meta(opts["mic_file_id"])
+        mic_name = mm["name"] if os.path.splitext(mm["name"])[1] else mm["name"] + ".wav"
+    total = int(m.get("size", 0)) + (int(mm.get("size", 0)) if mic_name else 0)
+    st.update("download", 0, total, "bytes", message=f"Downloading {m['name']}" + (f" + {mic_name}" if mic_name else ""))
+    d.download(job["video_file_id"], os.path.join(raw, name), on_progress=lambda a, b: st.update("download", a, total, "bytes"))
+    if mic_name:
+        v0 = int(m.get("size", 0))
+        d.download(opts["mic_file_id"], os.path.join(raw, mic_name), on_progress=lambda a, b: st.update("download", v0 + a, total, "bytes"))
+        st.log(f"separate mic audio: {mic_name} ({int(mm.get('size', 0)) / 1e6:.0f} MB), it will be synced to the video")
     st.finish_step("download")
 
     # 2-8. colab_prep.py, its "@@P" lines are the real progress
     cmd = [sys.executable, os.path.join(here, "colab_prep.py"), "--slug", slug, "--root", root, "--work", work,
            "--video", name, "--no-retakes", "--no-grade"]
-    opts = job.get("options", {})
+    if mic_name:
+        cmd += ["--mic", mic_name]
     if opts.get("context"):
         cmd += ["--context", opts["context"]]
     if opts.get("text_model"):

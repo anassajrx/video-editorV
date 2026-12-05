@@ -20,6 +20,8 @@ jobs:
   claude:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    # the "post" stage uses the ONE Kaggle notebook ve-post: two jobs never run it at the same time (the 2nd waits)
+    concurrency: {group: "${{ inputs.stage == 'post' && 've-kaggle-post' || format('ve-claude-run-{0}', github.run_id) }}", cancel-in-progress: false}
     env:
       GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}

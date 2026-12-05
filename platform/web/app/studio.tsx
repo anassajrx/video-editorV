@@ -57,6 +57,10 @@ export default function Studio() {
   const [bgLink, setBgLink] = useState("");
   const [hasMe, setHasMe] = useState(true);
   const [omni, setOmni] = useState(false);
+  const [micOn, setMicOn] = useState(false);
+  const [auds, setAuds] = useState<Vid[] | null>(null);
+  const [mic, setMic] = useState("");
+  const [micLink, setMicLink] = useState("");
   const [runErr, setRunErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<JobRow[]>([]);
@@ -97,7 +101,7 @@ export default function Studio() {
     try {
       const r = await j<{ id: string }>("/api/run", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ video: link.trim() || pick, name, context, script, background: bg, background_image: bgLink, background_has_me: hasMe, omni }),
+        body: JSON.stringify({ video: link.trim() || pick, name, context, script, background: bg, background_image: bgLink, background_has_me: hasMe, omni, mic: micOn ? (micLink.trim() || mic) : "" }),
       });
       setSel(r.id); setLink(""); setScript(""); await loadJobs();
     } catch (e) { setRunErr(String((e as Error).message)); }
@@ -132,6 +136,25 @@ export default function Studio() {
           <label className="label">Script ou caption de référence (optionnel, prioritaire)</label>
           <textarea className="input" rows={4} value={script} onChange={(e) => setScript(e.target.value)} />
           <div style={{ marginTop: 10 }}>
+            <label className="toggle"><input type="checkbox" checked={micOn} onChange={(e) => {
+              setMicOn(e.target.checked);
+              if (e.target.checked && !auds) j<{ files: Vid[] }>("/api/videos?kind=audio").then((r) => setAuds(r.files)).catch(() => setAuds([]));
+            }} /> Son séparé (micro)<span className="soon">synchronisé automatiquement</span></label>
+            {micOn && (
+              <div style={{ paddingBottom: 8 }}>
+                <div className="vids" style={{ maxHeight: 160 }}>
+                  {(auds || []).map((a) => (
+                    <div key={a.id} className={`vid ${mic === a.id && !micLink ? "on" : ""}`} onClick={() => { setMic(a.id); setMicLink(""); }}>
+                      <span className="n">{a.name}</span>
+                      <span className="m">{a.size ? fmtBytes(Number(a.size)) : ""}</span>
+                    </div>
+                  ))}
+                  {auds && !auds.length && <div className="vid"><span className="m">Aucun fichier audio trouvé : colle le lien</span></div>}
+                  {!auds && <div className="vid"><span className="m">Chargement…</span></div>}
+                </div>
+                <input className="input" placeholder="…ou le lien Drive du fichier audio (.wav, .m4a, .mp3)" value={micLink} onChange={(e) => setMicLink(e.target.value)} />
+              </div>
+            )}
             <label className="toggle"><input type="checkbox" checked={bg} onChange={(e) => setBg(e.target.checked)} /> Changer le fond<span className="soon">MatAnyone 2</span></label>
             {bg && (
               <div style={{ paddingBottom: 8 }}>
@@ -141,7 +164,7 @@ export default function Studio() {
             )}
             <label className="toggle"><input type="checkbox" checked={omni} onChange={(e) => setOmni(e.target.checked)} /> Omni Flash (tenue)<span className="soon">clips ≤ 15 s</span></label>
           </div>
-          <button className="btn wide" disabled={busy || (!pick && !link.trim())} onClick={run}>{busy ? "Lancement…" : "Run"}</button>
+          <button className="btn wide" disabled={busy || (!pick && !link.trim()) || (micOn && !mic && !micLink.trim())} onClick={run}>{busy ? "Lancement…" : "Run"}</button>
           {runErr && <div className="err">{runErr}</div>}
         </div>
 
