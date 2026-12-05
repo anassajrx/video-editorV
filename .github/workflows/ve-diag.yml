@@ -1,0 +1,47 @@
+name: ve-diag
+# Read-only check of a job: Kaggle kernel states + a short summary of status.json (no transcript text is printed).
+on:
+  workflow_dispatch:
+    inputs:
+      job_folder_id: {description: "Drive job folder id", required: false}
+  push:
+    branches: ["claude/**"]
+    paths: ["platform/diag.json"]
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q requests six kaggle
+      - name: Kaggle kernels
+        run: |
+          for k in ve-prep ve-post; do echo "$k: $(kaggle kernels status $KAGGLE_USERNAME/$k 2>&1 | tail -1)"; done
+      - name: Job status summary
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, "platform/pylib")
+          from drive import Drive
+          d = Drive.from_env()
+          folder = os.environ.get("IN_FOLDER") or json.load(open("platform/diag.json")).get("job_folder_id")
+          if not folder:
+              top = d.req("GET", "https://www.googleapis.com/drive/v3/files/root", params={"fields": "id"}).json()["id"]
+              jobs = d.folder("jobs", d.folder("video-editor", top))
+              kids = d.children(jobs)
+              for f in kids: print("job:", f["name"])
+              want = json.load(open("platform/diag.json")).get("slug")
+              folder = next((f["id"] for f in kids if f["name"] == want), None)
+          st = json.loads(d.read_text(d.find("status.json", folder)))
+          print(json.dumps({k: st.get(k) for k in ("slug", "stage", "state", "percent", "message", "heartbeat", "kaggle", "github", "error")}, indent=1)[:4000])
+          for h in st.get("history", []): print("history:", h)
+          for l in st.get("log", [])[-25:]: print("log:", l.get("t"), l.get("stage"), l.get("level"), str(l.get("msg"))[:160])
+          PY
+        env:
+          IN_FOLDER: ${{ github.event.inputs.job_folder_id }}
