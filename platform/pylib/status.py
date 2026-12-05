@@ -61,6 +61,7 @@ class Status:
             st["github"] = {"run_id": run, "url": f"https://github.com/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{run}",
                             "workflow": os.environ.get("GITHUB_WORKFLOW")}
         self.st, self.lock, self.dirty, self.last_write = st, threading.Lock(), True, 0.0
+        self.last_activity, self.t_start = time.time(), time.time()
         self._t0 = {}
         self._stop = threading.Event()
         self.flush(force=True)
@@ -91,6 +92,7 @@ class Status:
             if message is not None:
                 self.st["message"] = message
             self.st["current"] = sid
+            self.last_activity = time.time()
             self._recompute()
             self.dirty = True
 
@@ -102,6 +104,7 @@ class Status:
         with self.lock:
             self.st["log"] = (self.st.get("log", []) + [{"t": now_iso(), "stage": self.st.get("stage"), "level": level,
                                                          "msg": line[:300]}])[-60:]
+            self.last_activity = time.time()
             self.dirty = True
 
     def console(self, line):
@@ -112,6 +115,7 @@ class Status:
         with self.lock:
             c = self.st.setdefault("console", [])
             c.append({"t": now_iso(), "s": self.st.get("stage"), "m": line[:400]})
+            self.last_activity = time.time()
             del c[:-200]
             self.dirty = True
 
@@ -124,6 +128,27 @@ class Status:
                     self.st["machine"] = m
                     self.dirty = True
                 self._stop.wait(interval)
+        threading.Thread(target=loop, daemon=True).start()
+
+    def start_watchdog(self, stall_s=600, stage_max_s=5400, on_kill=None):
+        """Never run forever: no activity (progress / output line / journal) for stall_s, or the whole stage longer
+        than stage_max_s -> the job is marked as failed with the reason, and the process stops (on_kill, default
+        os._exit) so the machine is freed and the website shows Retry at once."""
+        def loop():
+            while not self._stop.wait(15):
+                idle, total = time.time() - self.last_activity, time.time() - self.t_start
+                step = self.st.get("current") or "-"
+                label = next((s["label"] for s in self.st["steps"] if s["id"] == step), step)
+                why = None
+                if idle > stall_s:
+                    why = f"Stuck: no progress in '{label}' for {idle / 60:.0f} min (limit {stall_s / 60:.0f} min). Stopped."
+                elif total > stage_max_s:
+                    why = f"Too long: the '{self.st.get('stage')}' stage ran {total / 60:.0f} min (limit {stage_max_s / 60:.0f} min). Stopped."
+                if why:
+                    print("WATCHDOG: " + why, flush=True)
+                    self.fail(why)
+                    (on_kill or (lambda: os._exit(3)))()
+                    return
         threading.Thread(target=loop, daemon=True).start()
 
     def finish_step(self, sid):

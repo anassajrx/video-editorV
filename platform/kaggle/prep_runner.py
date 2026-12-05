@@ -63,8 +63,12 @@ def main(job):
             base = None
     if base and isinstance(base.get("job"), dict):  # options saved by the website (context, script...) live in Drive
         job["options"] = {**base["job"].get("options", {}), **(job.get("options") or {})}
+    if base and base.get("abandoned_kernel") == "ve-prep":  # GitHub gave up on this run (queue too long): don't start late
+        print("This prep was abandoned (Kaggle started it too late): exiting.", flush=True)
+        return
     st = Status(d, folder, "prep", STEPS, base=base, worker="kaggle")
     st.start_machine_monitor()
+    st.start_watchdog(stall_s=600, stage_max_s=90 * 60)
     try:
         run(job, d, st, here)
     except BaseException as e:  # noqa: BLE001

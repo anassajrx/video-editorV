@@ -200,6 +200,16 @@ def stage_storyboard(d, st, job, slug, folder):
     st.flush(force=True)
 
 
+LIMITS = {"cut": 30, "storyboard": 60, "final": 120}  # minutes per stage (watchdog)
+
+
+def kill_all():
+    """Watchdog: stop claude / render children too, then exit (the GitHub job fails at once)."""
+    subprocess.run(["pkill", "-f", "claude -p"], check=False)
+    subprocess.run(["pkill", "-f", "render-chunks.mjs"], check=False)
+    os._exit(3)
+
+
 POST_NOTE = """IMPORTANT, this job already has its FINAL CUT: the takes were chosen earlier and Omni Flash and/or the background
 swap were applied on a GPU. `public/videos/{SLUG}/raw/edit.mp4` is final length, graded, -14 LUFS, and
 `segments.json` + `removals.json` describe that cut. SKIP steps 1 and 2 below (do not re-cut, do not re-grade, do not
@@ -359,6 +369,7 @@ def main():
         b = json.loads(d.read_text(d.find("status.json", folder)))
         st = Status(d, folder, name, STAGES[name], base=b, worker="github")
         st.start_machine_monitor()
+        st.start_watchdog(stall_s=15 * 60, stage_max_s=LIMITS[name] * 60, on_kill=kill_all)
         try:
             return fn(d, st, job, slug, folder)
         except BaseException as e:  # noqa: BLE001

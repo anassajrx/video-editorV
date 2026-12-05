@@ -33,8 +33,12 @@ def main(job):
     sid = d.find("status.json", folder)
     base = json.loads(d.read_text(sid)) if sid else {}
     job["options"] = {**(base.get("job") or {}).get("options", {}), **(job.get("options") or {})}
+    if base.get("abandoned_kernel") == "ve-post":
+        print("This run was abandoned (Kaggle started it too late): exiting.", flush=True)
+        return
     st = Status(d, folder, "post", STEPS, base=base, worker="kaggle")
     st.start_machine_monitor()
+    st.start_watchdog(stall_s=600, stage_max_s=180 * 60)
     try:
         run(job, d, st, here)
     except BaseException as e:  # noqa: BLE001

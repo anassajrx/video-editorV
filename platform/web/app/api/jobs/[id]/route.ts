@@ -28,6 +28,8 @@ async function watchdog(id: string, st: Record<string, any>) {
   let error: string | null = null;
   if (run && run.status === "completed") {
     error = `The GitHub run stopped (${run.conclusion}) before it could report. Click Retry. Details: ${run.url}`;
+  } else if (st.state === "running" && age > 720) {
+    error = `No news from the machine for ${Math.round(age / 60)} min while it was working (it crashed or was stopped). Click Retry.`;
   } else if (!st.github?.run_id && age > 600) {
     error = "No GitHub run picked up this job in 10 min (the start may have failed). Click Retry.";
   }
@@ -46,7 +48,7 @@ export async function POST(req: Request, { params }: Ctx) {
     if (b.action === "review") {
       const notes = String(b.notes || "").slice(0, 20000);
       await writeText("review.json", id, JSON.stringify({ accepted: !notes.trim(), notes, at: new Date().toISOString() }, null, 1));
-      await patchStatus(id, { github: null, dispatched: new Date().toISOString(),  stage: "final", state: "waiting", message: notes.trim() ? "Notes sent: Claude starts the final edit" : "Accepted: Claude starts the final edit", error: null, percent: 0 });
+      await patchStatus(id, { github: null, dispatched: new Date().toISOString(), abandoned_kernel: null,  stage: "final", state: "waiting", message: notes.trim() ? "Notes sent: Claude starts the final edit" : "Accepted: Claude starts the final edit", error: null, percent: 0 });
       await dispatch("ve-claude.yml", { stage: "final", job_folder_id: id });
       return NextResponse.json({ ok: true });
     }
@@ -56,13 +58,13 @@ export async function POST(req: Request, { params }: Ctx) {
       return NextResponse.json({ ok: true });
     }
     if (b.action === "continue") {  // after the user's Omni Flash clips
-      await patchStatus(id, { github: null, dispatched: new Date().toISOString(),  stage: "post", state: "waiting", error: null, message: "Starting a Kaggle GPU for Omni / background", percent: 0 });
+      await patchStatus(id, { github: null, dispatched: new Date().toISOString(), abandoned_kernel: null,  stage: "post", state: "waiting", error: null, message: "Starting a Kaggle GPU for Omni / background", percent: 0 });
       await dispatch("ve-claude.yml", { stage: "post", job_folder_id: id });
       return NextResponse.json({ ok: true });
     }
     if (b.action === "retry") {
       const stage = String(st.stage || "prep");
-      await patchStatus(id, { github: null, dispatched: new Date().toISOString(),  state: "waiting", error: null, message: "Retrying…" });
+      await patchStatus(id, { github: null, dispatched: new Date().toISOString(), abandoned_kernel: null,  state: "waiting", error: null, message: "Retrying…" });
       if (stage === "prep" || stage === "queued") {
         const job = st.job || {};
         await dispatch("ve-prep.yml", { video_file_id: String(job.video_file_id || st.video?.id || ""), slug: String(st.slug || ""), job_folder_id: id, options: "{}" });

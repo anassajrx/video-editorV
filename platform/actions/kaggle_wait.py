@@ -22,6 +22,9 @@ from drive import Drive  # noqa: E402
 from status import now_iso  # noqa: E402
 
 kernel, folder, stage = sys.argv[1], sys.argv[2], sys.argv[3]
+QUEUE_MAX_MIN = float(os.environ.get("VE_KAGGLE_QUEUE_MAX_MIN", "60"))   # give up if Kaggle gives no GPU in that time
+SILENT_MAX_MIN = 10                                                      # running but status.json not updated
+RUN_MAX_MIN = {"prep": 100, "post": 190}.get(stage, 180)                  # a bit above the runners' own limits
 user = os.environ["KAGGLE_USERNAME"]
 d = Drive.from_env()
 fid = d.find("status.json", folder)
@@ -73,6 +76,7 @@ def kernel_log_tail(n=40):
 since = datetime.now(timezone.utc)
 last, last_write = None, 0.0
 st = read()
+st.pop("abandoned_kernel", None)
 st.update({"stage": stage, "state": "waiting", "kaggle": {"kernel": kernel, "status": "pushed", "since": now_iso(),
                                                          "url": f"https://www.kaggle.com/code/{user}/{kernel}"},
            "message": "Kaggle: notebook sent, waiting for a T4 GPU", "error": None})
@@ -105,6 +109,29 @@ while True:
         st.setdefault("history", []).append({"stage": f"{stage} (Kaggle queue)", "started": st["kaggle"].get("since"),
                                              "finished": now_iso(), "state": "done", "worker": "kaggle-queue"})
         write(st)
+    elif k == "running":  # the runner writes status.json; check it is alive and not over time
+        st = read()
+        started = st.get("kaggle", {}).get("started")
+        hb = st.get("heartbeat")
+        silent = (datetime.now(timezone.utc) - datetime.fromisoformat(hb.replace("Z", "+00:00"))).total_seconds() / 60 if hb else 0
+        ran = (datetime.now(timezone.utc) - datetime.fromisoformat(started.replace("Z", "+00:00"))).total_seconds() / 60 if started else 0
+        why = None
+        if st.get("state") == "error":
+            why = "the Kaggle runner reported an error"
+        elif silent > SILENT_MAX_MIN:
+            why = f"the Kaggle machine sent no news for {silent:.0f} min (limit {SILENT_MAX_MIN})"
+        elif ran > RUN_MAX_MIN:
+            why = f"the Kaggle run took {ran:.0f} min (limit {RUN_MAX_MIN})"
+        if why:
+            tail = kernel_log_tail()
+            st = read()
+            if st.get("state") != "error":
+                st.update({"state": "error", "error": (f"Stopped: {why}.\n--- Kaggle log ---\n" + "\n".join(tail[-25:]))[-5000:]})
+            st["abandoned_kernel"] = kernel
+            note(st, f"Stopped: {why}", "error")
+            write(st)
+            print("\n".join(tail), flush=True)
+            sys.exit(1)
     elif k == "complete":
         st = read()
         if st.get("state") == "error":
@@ -125,9 +152,12 @@ while True:
         print("\n".join(tail), flush=True)
         sys.exit(1)
     last = k
-    if mins > 8 * 60:
+    if k in ("queued", "pushed") and mins > QUEUE_MAX_MIN:
         st = read()
-        st.update({"state": "error", "error": f"Kaggle {kernel}: still '{k}' after 8 h, stopped waiting."})
+        st.update({"state": "error", "abandoned_kernel": kernel,
+                   "error": f"Kaggle gave no GPU in {QUEUE_MAX_MIN:.0f} min (its free T4 waiting line is full). Nothing was lost: "
+                            "click Retry later (Kaggle is usually faster at night), or close your other Kaggle GPU sessions."})
+        note(st, f"Stopped waiting: no Kaggle GPU after {QUEUE_MAX_MIN:.0f} min", "error")
         write(st)
         sys.exit(1)
     time.sleep(20)
