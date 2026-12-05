@@ -227,3 +227,28 @@ class Status:
     def close(self):
         self._stop.set()
         self.flush(force=True)
+
+
+def kaggle_skip_reason(base, kernel, stage):
+    """For a Kaggle runner: why this run must NOT work (None = go).
+    A manual 'Run All' in the Kaggle editor (interactive session) always runs. The queued background copy exits if
+    GitHub abandoned it, if the stage was already done by a manual run, or if a manual run is working on it right now."""
+    import os as _os
+    if _os.environ.get("KAGGLE_KERNEL_RUN_TYPE", "").lower() == "interactive":
+        return None
+    base = base or {}
+    if base.get("abandoned_kernel") == kernel:
+        return "GitHub gave up on this run (it started too late)"
+    if base.get("stage") == stage and base.get("state") == "done":
+        return f"the {stage} stage was already done by a manual run"
+    hb = base.get("heartbeat")
+    if base.get("stage") == stage and base.get("state") == "running" and base.get("worker") == "kaggle-manual" and hb:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(hb.replace("Z", "+00:00"))).total_seconds()
+        if age < 300:
+            return "a manual run is working on it right now"
+    return None
+
+
+def kaggle_worker():
+    import os as _os
+    return "kaggle-manual" if _os.environ.get("KAGGLE_KERNEL_RUN_TYPE", "").lower() == "interactive" else "kaggle"

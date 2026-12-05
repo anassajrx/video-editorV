@@ -77,6 +77,7 @@ since = datetime.now(timezone.utc)
 last, last_write = None, 0.0
 st = read()
 st.pop("abandoned_kernel", None)
+st.pop("worker", None)  # a fresh try: an older manual run must not count
 st.update({"stage": stage, "state": "waiting", "kaggle": {"kernel": kernel, "status": "pushed", "since": now_iso(),
                                                          "url": f"https://www.kaggle.com/code/{user}/{kernel}"},
            "message": "Kaggle: notebook sent, waiting for a T4 GPU", "error": None})
@@ -86,6 +87,30 @@ time.sleep(20)
 while True:
     k = kernel_status()
     mins = (datetime.now(timezone.utc) - since).total_seconds() / 60
+    cur = read()
+    manual = cur.get("worker") == "kaggle-manual" and cur.get("stage") == stage
+    if manual and cur.get("state") == "done":
+        # done by hand in the Kaggle editor: go on now; the queued copy will exit at once if it ever starts
+        cur["abandoned_kernel"] = kernel
+        note(cur, "Done by the manual Kaggle run: moving on (the queued copy is cancelled)")
+        write(cur)
+        print(f"{kernel}: stage done by a manual Kaggle run", flush=True)
+        sys.exit(0)
+    if manual and cur.get("state") == "error":
+        print(f"{kernel}: the manual Kaggle run failed", flush=True)
+        sys.exit(1)
+    if manual and cur.get("state") == "running":
+        hb = cur.get("heartbeat")
+        silent = (datetime.now(timezone.utc) - datetime.fromisoformat(hb.replace("Z", "+00:00"))).total_seconds() / 60 if hb else 0
+        if silent > SILENT_MAX_MIN:
+            cur.update({"state": "error", "error": f"The manual Kaggle run sent no news for {silent:.0f} min (session closed?). Click Retry."})
+            note(cur, "Stopped: the manual Kaggle run went silent", "error")
+            write(cur)
+            sys.exit(1)
+        print(f"{time.strftime('%H:%M:%S')} {kernel}: manual run in progress (queued copy: {k})", flush=True)
+        last = "manual"
+        time.sleep(20)
+        continue
     print(f"{time.strftime('%H:%M:%S')} {kernel}: {k} ({mins:.0f} min)", flush=True)
     if k == "queued" and (k != last or time.time() - last_write > 20):
         st = read()

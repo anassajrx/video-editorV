@@ -17,7 +17,7 @@ import time
 import traceback
 
 from drive import Drive
-from status import Status
+from status import Status, kaggle_skip_reason, kaggle_worker
 
 STEPS = [
     ("download", "Download the video from Drive", 5),
@@ -63,10 +63,15 @@ def main(job):
             base = None
     if base and isinstance(base.get("job"), dict):  # options saved by the website (context, script...) live in Drive
         job["options"] = {**base["job"].get("options", {}), **(job.get("options") or {})}
-    if base and base.get("abandoned_kernel") == "ve-prep":  # GitHub gave up on this run (queue too long): don't start late
-        print("This prep was abandoned (Kaggle started it too late): exiting.", flush=True)
+    why = kaggle_skip_reason(base, "ve-prep", "prep")
+    if why:
+        print(f"Not running: {why}. Exiting.", flush=True)
         return
-    st = Status(d, folder, "prep", STEPS, base=base, worker="kaggle")
+    if base:
+        base.pop("abandoned_kernel", None)
+    st = Status(d, folder, "prep", STEPS, base=base, worker=kaggle_worker())
+    if st.st["worker"] == "kaggle-manual":
+        st.log("Started by hand in the Kaggle editor (Run All): no waiting line")
     st.start_machine_monitor()
     st.start_watchdog(stall_s=600, stage_max_s=90 * 60)
     try:

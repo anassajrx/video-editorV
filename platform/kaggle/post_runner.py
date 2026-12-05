@@ -12,7 +12,7 @@ import traceback
 
 from drive import Drive
 from prep_runner import creds
-from status import Status
+from status import Status, kaggle_skip_reason, kaggle_worker
 
 STEPS = [
     ("download", "Download the cut (+ Omni clips, background)", 6),
@@ -33,10 +33,14 @@ def main(job):
     sid = d.find("status.json", folder)
     base = json.loads(d.read_text(sid)) if sid else {}
     job["options"] = {**(base.get("job") or {}).get("options", {}), **(job.get("options") or {})}
-    if base.get("abandoned_kernel") == "ve-post":
-        print("This run was abandoned (Kaggle started it too late): exiting.", flush=True)
+    why = kaggle_skip_reason(base, "ve-post", "post")
+    if why:
+        print(f"Not running: {why}. Exiting.", flush=True)
         return
-    st = Status(d, folder, "post", STEPS, base=base, worker="kaggle")
+    base.pop("abandoned_kernel", None)
+    st = Status(d, folder, "post", STEPS, base=base, worker=kaggle_worker())
+    if st.st["worker"] == "kaggle-manual":
+        st.log("Started by hand in the Kaggle editor (Run All): no waiting line")
     st.start_machine_monitor()
     st.start_watchdog(stall_s=600, stage_max_s=180 * 60)
     try:
