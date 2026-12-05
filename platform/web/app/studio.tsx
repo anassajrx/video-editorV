@@ -276,6 +276,17 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
             rien ne tourne avant que Kaggle démarre la machine. Vérifié toutes les 20 s
             {st.kaggle?.checked ? ` (dernière vérification il y a ${since(st.kaggle.checked)})` : ""}. Si l'attente est longue, ferme
             tes autres sessions GPU sur kaggle.com/code (elles comptent dans ta limite).</div>
+          {st.kaggle?.url && (
+            <div className="manual">
+              <b>Pressé ? Lance-le toi-même, sans file d'attente :</b>
+              <ol>
+                <li>Ouvre le notebook en mode édition : <a className="btn" href={`${st.kaggle.url}/edit`} target="_blank" rel="noreferrer">Lancer maintenant sur Kaggle ↗</a></li>
+                <li>Panneau de droite : <b>Accelerator = GPU T4</b>, <b>Internet = On</b>, dans Input : <b>ve-secrets</b>.</li>
+                <li>Clique <b>Run All</b> (▶▶). Le GPU démarre tout de suite.</li>
+                <li>Garde l'onglet Kaggle ouvert jusqu'à la fin de cette étape. Ici, la progression réelle s'affiche ; la copie en file d'attente s'annule seule.</li>
+              </ol>
+            </div>
+          )}
         </div>
       )}
 
