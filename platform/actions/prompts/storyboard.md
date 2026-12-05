@@ -22,7 +22,10 @@ Follow the skill `.claude/skills/darija-video-edit-local/SKILL.md` (read it firs
 
 Steps:
 1. `progress.py retakes` — Read transcript.txt + removals.json like §1.5 step 2 / §4.2: keep the last COMPLETE take of
-   each sentence; drop false starts, restarts, rephrases; check cut points (§4.3). Write the final removals.json.
+   each sentence (the user's LAST take is the best by default); drop false starts, restarts, rephrases, junk before
+   the first / after the last sentence; never cut between phrases of the same take; check cut points (§4.3).
+   Write the final removals.json, build segments.json, then run `python3 -I scripts/darija/check_cut.py
+   public/videos/{SLUG}/raw/phrases.json public/videos/{SLUG}/raw/segments.json` until 0 error(s) (WARN: switch or justify).
 2. `progress.py cut` — Build the cut from in.mp4 (§1.5 step 4: build_cut.py → render-segments → §5.1 loudness → §5.2
    soft grade) → `public/videos/{SLUG}/raw/edit.mp4` (overwrite) + segments.json. Verify every kept line appears once.
 3. `progress.py captions` — pages.txt (§7.2–7.3, foreign words in Latin) → align_captions.py → edit.json + .srt.

@@ -235,6 +235,23 @@ def stage_cut(d, st, job, slug, folder):
     seg = os.path.join(raw, "segments.json")
     if not os.path.exists(seg):
         raise RuntimeError("Claude finished without segments.json")
+    # the platform checks Claude's choice itself (sentences cut in half, noise kept): one round to fix, else stop
+    check = [sys.executable, "-I", os.path.join(REPO, "scripts", "darija", "check_cut.py"), os.path.join(raw, "phrases.json"), seg]
+    for attempt in (1, 2):
+        r = subprocess.run(check, capture_output=True, text=True)
+        report = (r.stdout + r.stderr).strip()
+        st.log("take check: " + report.splitlines()[-1] if report else "take check: no output")
+        if r.returncode == 0:
+            break
+        if attempt == 2:
+            raise RuntimeError("The take choice still has errors after a fix round (nothing was rendered):\n" + report[-2500:])
+        st.update("retakes", message="Take check found problems: Claude is fixing them")
+        fix = (f"You are fixing YOUR take choice for job `{slug}` (same rules as before, unattended; never print transcript text).\n"
+               f"The platform's check `scripts/darija/check_cut.py` found these problems:\n\n{report}\n\n"
+               f"Fix public/videos/{slug}/raw/removals.json, rebuild segments.json with build_cut.py (same command as before), "
+               f"run check_cut.py until it prints 0 error(s), and update platform-out/cut-decisions.md. "
+               f"Remember: the user's LAST complete take is the best by default.")
+        run_claude(fix, st, "retakes", budget_min=20)
     # colab_cut.py works on <root>/results/<slug>/ (in.mp4 + final_cut.json)
     root = "/tmp/ve-cut"
     res = os.path.join(root, "results", slug)

@@ -350,6 +350,12 @@ caption lines, anything skipped. Tell the user the paths. Commit the edit (never
 | 18 | Paths with spaces ("raw footage", "video editor") broke shell commands | always quote paths |
 
 ## 11. Learned rules (add new ones here, with the date)
+- 2026-12-05 (platform, first real video): The user's LAST take of a sentence is the best one, almost always: keep it by
+  default, an earlier take only when the last is clearly worse (say why). Whisper splits one take into several phrases
+  ("واش عارف" | "أن أكبر خطأ…"): a removal must never end between two phrases of the SAME take (it cut "واش عارف" and
+  "ماشي ضروري…" on that video). Remove the junk before the first sentence / after the last (ghosts like
+  "اشتركوا في القناة", breaths). After build_cut, ALWAYS run `scripts/darija/check_cut.py phrases.json segments.json`
+  until 0 errors; the platform runs it again and stops the job if errors remain.
 - 2026-11-18 (round 2): The VERY FIRST frame shows the user (never open on a screen). To show a screen at the start,
   use a split screen: `split` ranges in edit.json move the footage into a left panel (Footage SPLIT) and a `splitShot`
   overlay fills the right. Push-ins: `pushOrigin: "50% 0%"` when the head is near the top (bottom-origin push-ins
