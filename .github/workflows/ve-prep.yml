@@ -66,7 +66,7 @@ jobs:
       - name: Push the Kaggle kernel
         run: |
           python3 platform/kaggle/make_kernel.py /tmp/kernel '${{ steps.job.outputs.job }}'
-          kaggle kernels push -p /tmp/kernel
+          python3 platform/actions/kaggle_push.py /tmp/kernel "${{ steps.job.outputs.folder }}"
       - name: Wait for Kaggle (writes the real queue / run state into status.json)
         run: python3 platform/actions/kaggle_wait.py ve-prep "${{ steps.job.outputs.folder }}" prep
       - name: Report a failure before Kaggle started

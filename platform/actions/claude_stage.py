@@ -284,7 +284,9 @@ def run_kaggle_post(d, slug, folder):
     """Start the Kaggle post kernel (Omni join + background swap + grade) and wait. It writes status.json itself."""
     job = {"slug": slug, "job_folder_id": folder}
     sh([sys.executable, "platform/kaggle/make_kernel.py", "/tmp/kernel-post", json.dumps(job), "post"])
-    sh(["kaggle", "kernels", "push", "-p", "/tmp/kernel-post"])
+    if subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "kaggle_push.py"), "/tmp/kernel-post", folder]).returncode != 0:
+        st0 = json.loads(d.read_text(d.find("status.json", folder)))
+        raise RuntimeError(st0.get("error") or "Sending the notebook to Kaggle failed.")
     r = subprocess.run([sys.executable, os.path.join(HERE, "kaggle_wait.py"), "ve-post", folder, "post"], cwd=REPO)
     if r.returncode != 0:
         st = json.loads(d.read_text(d.find("status.json", folder)))
