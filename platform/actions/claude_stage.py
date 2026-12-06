@@ -43,6 +43,8 @@ STAGES = {
                    ("cut", "Cut, loudness, grade", 14), ("captions", "Claude: captions", 18),
                    ("graphics", "Claude: graphics plan + face check", 18), ("storyboard", "Claude: storyboard", 16),
                    ("upload", "Save to Drive", 12)],
+    "revise": [("fetch", "Download the work", 8), ("notes", "Claude: apply your notes", 45),
+               ("storyboard", "Claude: new storyboard", 35), ("upload", "Save to Drive", 12)],
     "final": [("fetch", "Download the work", 6), ("notes", "Claude: apply your notes", 20),
               ("sfx", "Claude: music + sound effects", 8), ("qa", "Claude: checks (face rule, stills)", 10),
               ("render", "Render the video", 40), ("master", "Final loudness + preview", 6), ("upload", "Save to Drive", 10)],
@@ -185,6 +187,10 @@ def stage_storyboard(d, st, job, slug, folder):
     run_claude(prompt, st, "captions" if post else "retakes", budget_min=90)
     if ensure_cover(slug, anim):
         st.log("call-to-action parts: solid full-screen cover added (the old look is never seen)")
+    _publish_storyboard(d, st, folder, raw)
+
+
+def _publish_storyboard(d, st, folder, raw):
     need = [os.path.join(OUT, "storyboard.png"), os.path.join(OUT, "storyboard.md")]
     missing = [p for p in need if not os.path.exists(p)]
     if missing:
@@ -201,12 +207,13 @@ def stage_storyboard(d, st, job, slug, folder):
             files.append(os.path.join(OUT, extra))
     upload_files(d, files, sb, st, "upload")
     st.st["storyboard"] = {"folder_id": sb, "png": d.find("storyboard.png", sb), "md": d.find("storyboard.md", sb)}
+    st.st.pop("revising", None)
     st.done(state="waiting", message="Storyboard ready: Accept or write your notes")
     st.st["stage"] = "review"
     st.flush(force=True)
 
 
-LIMITS = {"cut": 30, "storyboard": 60, "final": 120}  # minutes per stage (watchdog)
+LIMITS = {"cut": 30, "storyboard": 60, "final": 120, "revise": 60}  # minutes per stage (watchdog)
 
 
 def kill_all():
@@ -235,6 +242,36 @@ fade in), so the video goes straight back to the user on the next word. The stor
 taken INSIDE the range (it is short): never show the old look. The voice and
 the captions keep playing over it. Show it in the storyboard as its own scene.
 """
+
+
+def stage_revise(d, st, job, slug, folder):
+    """The user's notes ("Envoyer mes modifications"): Claude applies them on the reviewed edit and makes a NEW storyboard
+    (no final render). The final stage then starts from this revised state."""
+    raw = os.path.join(REPO, "public", "videos", slug, "raw")
+    prep, sb = d.find("prep", folder), d.find("storyboard", folder)
+    if not (prep and sb):
+        raise RuntimeError("Missing prep or storyboard folder in Drive.")
+    fetch_folder(d, prep, raw, st, "fetch", skip=("preview-720p.mp4", "edit.mp4", "segments.json", "removals.json"))
+    fetch_folder(d, sb, OUT, st, "fetch")
+    for f in ("edit.mp4", "segments.json", "removals.json"):
+        if os.path.exists(os.path.join(OUT, f)):
+            shutil.move(os.path.join(OUT, f), os.path.join(raw, f))
+    with tarfile.open(os.path.join(OUT, "state.tar.gz")) as t:
+        t.extractall(REPO, filter="data")
+    st.finish_step("fetch")
+    rid = d.find("revise.json", folder)
+    notes = (json.loads(d.read_text(rid)).get("notes", "") if rid else "").strip()
+    if not notes:
+        raise RuntimeError("No notes to apply (revise.json is empty).")
+    prompt = open(os.path.join(HERE, "prompts", "revise.md"), encoding="utf8").read().replace("{SLUG}", slug).replace("{NOTES}", notes)
+    png = os.path.join(OUT, "storyboard.png")
+    before = open(png, "rb").read() if os.path.exists(png) else b""
+    run_claude(prompt, st, "notes", budget_min=60)
+    if ensure_cover(slug, (st.st.get("cut") or {}).get("anim") or []):
+        st.log("call-to-action parts: solid full-screen cover added (the old look is never seen)")
+    if not os.path.exists(png) or open(png, "rb").read() == before:
+        raise RuntimeError("Claude finished without a new storyboard.png")
+    _publish_storyboard(d, st, folder, raw)
 
 
 def ensure_cover(slug, anim):
@@ -485,11 +522,11 @@ def main():
     opts = job.get("options", {})
     needs_post = bool(opts.get("omni") or opts.get("background"))
 
-    def run_stage(name, fn):
+    def run_stage(name, fn, steps=None):
         b = json.loads(d.read_text(d.find("status.json", folder)))
-        st = Status(d, folder, name, STAGES[name], base=b, worker="github")
+        st = Status(d, folder, name, STAGES[steps or name], base=b, worker="github")
         st.start_machine_monitor()
-        st.start_watchdog(stall_s=15 * 60, stage_max_s=LIMITS[name] * 60, on_kill=kill_all)
+        st.start_watchdog(stall_s=15 * 60, stage_max_s=LIMITS[steps or name] * 60, on_kill=kill_all)
         try:
             return fn(d, st, job, slug, folder)
         except BaseException as e:  # noqa: BLE001
@@ -498,6 +535,8 @@ def main():
 
     if stage == "final":
         return run_stage("final", stage_final)
+    if stage == "revise":  # shown as the storyboard stage on the website
+        return run_stage("storyboard", stage_revise, steps="revise")
     if stage == "recut":
         if run_stage("cut", stage_recut) == "omni":
             return

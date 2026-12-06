@@ -37,7 +37,7 @@ async function watchdog(id: string, st: Record<string, any>) {
   return patchStatus(id, { state: "error", error, message: "Stopped" });
 }
 
-// actions: review {accepted, notes} | retry
+// actions: review {accepted, notes} (-> final) | revise {notes} (-> new storyboard) | retry
 export async function POST(req: Request, { params }: Ctx) {
   const no = await guard(); if (no) return no;
   const { id } = await params;
@@ -50,6 +50,14 @@ export async function POST(req: Request, { params }: Ctx) {
       await writeText("review.json", id, JSON.stringify({ accepted: !notes.trim(), notes, at: new Date().toISOString() }, null, 1));
       await patchStatus(id, { github: null, dispatched: new Date().toISOString(), abandoned_kernel: null,  stage: "final", state: "waiting", message: notes.trim() ? "Notes sent: Claude starts the final edit" : "Accepted: Claude starts the final edit", error: null, percent: 0 });
       await dispatch("ve-claude.yml", { stage: "final", job_folder_id: id });
+      return NextResponse.json({ ok: true });
+    }
+    if (b.action === "revise") {  // notes -> Claude applies them and makes a NEW storyboard (review again)
+      const notes = String(b.notes || "").slice(0, 20000);
+      if (!notes.trim()) return NextResponse.json({ error: "Écris tes modifications d'abord" }, { status: 400 });
+      await writeText("revise.json", id, JSON.stringify({ notes, at: new Date().toISOString() }, null, 1));
+      await patchStatus(id, { github: null, dispatched: new Date().toISOString(), abandoned_kernel: null, stage: "storyboard", state: "waiting", revising: true, message: "Notes sent: Claude applies them and makes a new storyboard", error: null, percent: 0 });
+      await dispatch("ve-claude.yml", { stage: "revise", job_folder_id: id });
       return NextResponse.json({ ok: true });
     }
     if (b.action === "delete") {  // the job folder goes to the Drive trash (30 days to restore)
@@ -86,7 +94,7 @@ export async function POST(req: Request, { params }: Ctx) {
         const job = st.job || {};
         await dispatch("ve-prep.yml", { video_file_id: String(job.video_file_id || st.video?.id || ""), slug: String(st.slug || ""), job_folder_id: id, options: "{}" });
       } else {
-        const next = stage === "final" ? "final" : stage === "post" || stage === "omni" ? "post" : "storyboard";
+        const next = stage === "final" ? "final" : stage === "post" || stage === "omni" ? "post" : st.revising ? "revise" : "storyboard";
         await dispatch("ve-claude.yml", { stage: next, job_folder_id: id });
       }
       return NextResponse.json({ ok: true });
