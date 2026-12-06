@@ -53,6 +53,19 @@ jobs:
               st["cut"]["frame"] = d.upload("/tmp/frame-video.jpg", cf, mime="image/jpeg")
               d.write_text("status.json", folder, json.dumps(st, ensure_ascii=False, indent=1), fid=sid)
               print("frame added")
+          if cfg.get("restore_final"):  # a stray run overwrote a finished job: put back "final done" (the final files are kept)
+              steps = [("fetch", "Download the work"), ("notes", "Claude: apply your notes"), ("sfx", "Claude: music + sound effects"),
+                       ("qa", "Claude: checks (face rule, stills)"), ("render", "Render the video"), ("master", "Final loudness + preview"),
+                       ("upload", "Save to Drive")]
+              from status import now_iso
+              st.update({"stage": "final", "state": "done", "percent": 100.0, "eta_s": None, "stage_eta_s": None, "current": None,
+                         "message": "Final video ready", "worker": "github", "error": None, "next_stage": None, "machine": None,
+                         "heartbeat": now_iso(),
+                         "steps": [{"id": i, "label": lb, "weight": 1, "state": "done", "done": None, "total": None, "unit": "",
+                                    "started": None, "finished": None, "eta_s": None} for i, lb in steps]})
+              st["kaggle"] = {k: v for k, v in (st.get("kaggle") or {}).items() if k in ("kernel", "url")}
+              d.write_text("status.json", folder, json.dumps(st, ensure_ascii=False, indent=1), fid=sid)
+              print("final restored:", bool(st.get("final", {}).get("video")))
           if cfg.get("stop"):  # mark a job as stopped (and its queued Kaggle run as abandoned: it exits at once if it starts)
               from status import now_iso
               st.update({"state": "error", "error": cfg["stop"], "abandoned_kernel": cfg.get("abandon"), "heartbeat": now_iso()})
