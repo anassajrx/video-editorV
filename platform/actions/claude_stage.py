@@ -167,7 +167,8 @@ def stage_storyboard(d, st, job, slug, folder):
         fetch_folder(d, post, raw, st, "fetch", skip=("compare-background.mp4", "background_clean.png", "preview-720p.mp4"))
         cut = d.find("cut", folder, folder=True)
         if cut:
-            fetch_folder(d, cut, raw, st, "fetch", skip=("edit_cut.mp4",))  # removals.json chosen in the cut stage
+            # removals.json chosen in the cut stage; segments.json comes from post/ (the cut Kaggle actually joined)
+            fetch_folder(d, cut, raw, st, "fetch", skip=("edit_cut.mp4", "segments.json"))
     else:
         fetch_folder(d, prep, raw, st, "fetch", skip=("preview-720p.mp4",))
     st.finish_step("fetch")
@@ -235,6 +236,8 @@ the captions keep playing over it. Show it in the storyboard as its own scene.
 def stage_recut(d, st, job, slug, folder):
     """Render the cut again from the takes ALREADY chosen (cut/segments.json): no new take choice. Used after a fix of
     the renderer (end of the last word, call-to-action parts kept out of Omni). Clips that do not change keep their names."""
+    if d.find("post", folder, folder=True):
+        raise RuntimeError("This job already went through Omni / post: rendering the cut again would no longer match it.")
     return stage_cut(d, st, job, slug, folder, reuse=True)
 
 
