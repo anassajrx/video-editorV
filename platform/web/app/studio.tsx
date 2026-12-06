@@ -211,10 +211,17 @@ Do NOT change the person's face in any way: keep the face, expression, lip movem
 Keep the original framing, camera position, body movements, hand gestures and timing exactly: same length and same speed as the input video.
 Only the clothes, the background and the chair change. No text, no logo, no extra objects or people.`;
 
+// "Retirer le micro" option: the same prompts with the microphone removed too (the user's edits are kept per variant)
+const MIC_IMAGE = `4. Microphone: remove the microphone completely (with its stand, arm and cable). Fill that area naturally with what would be behind it (the clothes, body and background), matching light and texture. The hands and body stay exactly as they are.`;
+const MIC_OMNI = `Also remove the microphone completely (with its stand, arm and cable) in EVERY frame, exactly as in the reference image: rebuild what is behind it naturally, stable, with no flicker or leftover shape.`;
+const withMic = (p: string, mic: boolean, omni: boolean) => !mic ? p : omni
+  ? p.replace("Only the clothes, the background and the chair change.", MIC_OMNI + "\nOnly the clothes, the background and the chair change, and the microphone is removed.")
+  : p.replace("Change ONLY these three things:", "Change ONLY these four things:").replace("\nPhotorealistic", "\n" + MIC_IMAGE + "\nPhotorealistic");
+
 function PromptBox({ title, k, def }: { title: string; k: string; def: string }) {
   const [v, setV] = useState(def);
   const [ok, setOk] = useState("");
-  useEffect(() => { try { const x = localStorage.getItem(k); if (x) setV(x); } catch { /* private mode */ } }, [k]);
+  useEffect(() => { let x: string | null = null; try { x = localStorage.getItem(k); } catch { /* private mode */ } setV(x || def); }, [k, def]);
   const save = (x: string) => { setV(x); try { localStorage.setItem(k, x); } catch { /* ignore */ } };
   return (
     <div className="prompt">
@@ -232,6 +239,9 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
   const [notes, setNotes] = useState("");
   const [bgNow, setBgNow] = useState("");
   const [bgHasMe, setBgHasMe] = useState(false);
+  const [noMic, setNoMic] = useState(false);
+  useEffect(() => { try { setNoMic(localStorage.getItem("ve-remove-mic") === "1"); } catch { /* private mode */ } }, []);
+  const toggleMic = (x: boolean) => { setNoMic(x); try { localStorage.setItem("ve-remove-mic", x ? "1" : "0"); } catch { /* ignore */ } };
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [md, setMd] = useState("");
@@ -362,6 +372,12 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
         <div className="section">
           <h3>À toi de jouer</h3>
           {st.cut?.to_omni && (
+            <label className="row" style={{ gap: 8, margin: "4px 0 10px" }}>
+              <input type="checkbox" checked={noMic} onChange={(e) => toggleMic(e.target.checked)} />
+              <span>🎙 Retirer le micro (si on le voit dans cette vidéo) : les deux prompts demandent aussi d&apos;enlever le micro</span>
+            </label>
+          )}
+          {st.cut?.to_omni && (
             <div className="todo">
               <b>1. Ton nouveau look (image IA)</b>
               <ol>
@@ -369,7 +385,7 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
                 <li>Donne-la à ton générateur d&apos;images avec le prompt 1 : il change tenue, fond et chaise, sans toucher ton visage.</li>
               </ol>
               {st.cut.frame && <img className="frame-img" alt="image de ta vidéo" src={`https://drive.google.com/thumbnail?id=${st.cut.frame}&sz=w800`} />}
-              <PromptBox title="Prompt 1 : générateur d'images" k="ve-prompt-look-image" def={LOOK_IMAGE_PROMPT} />
+              <PromptBox title="Prompt 1 : générateur d'images" k={noMic ? "ve-prompt-look-image-nomic" : "ve-prompt-look-image"} def={withMic(LOOK_IMAGE_PROMPT, noMic, false)} />
             </div>
           )}
           {st.cut?.to_omni && (
@@ -380,7 +396,7 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
                 <li>Dans Omni Flash, pour chaque clip : le clip + l&apos;image générée en référence + le prompt 2.</li>
                 <li>Dépose chaque résultat dans {st.cut.from_omni ? <a href={`https://drive.google.com/drive/folders/${st.cut.from_omni}`} target="_blank" rel="noreferrer">📥 Dépose tes clips Omni ici ↗</a> : "from_omni"} avec le <b>même nom</b> (clip_01.mp4…). Un clip non modifié garde l&apos;original ; le son ne compte pas (ta vraie voix est remise).</li>
               </ol>
-              <PromptBox title="Prompt 2 : Omni Flash (clip + image de référence)" k="ve-prompt-look-omni" def={LOOK_OMNI_PROMPT} />
+              <PromptBox title="Prompt 2 : Omni Flash (clip + image de référence)" k={noMic ? "ve-prompt-look-omni-nomic" : "ve-prompt-look-omni"} def={withMic(LOOK_OMNI_PROMPT, noMic, true)} />
             </div>
           )}
           {st.cut?.background_folder && (
