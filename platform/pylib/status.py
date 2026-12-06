@@ -264,6 +264,10 @@ def kaggle_skip_reason(base, kernel, stage):
         return "GitHub gave up on this run (it started too late)"
     if base.get("stage") == stage and base.get("state") == "done":
         return f"the {stage} stage was already done by a manual run"
+    # an old queued copy that starts hours later: the job is already further (e.g. storyboard / final done)
+    order = ["queued", "prep", "cut", "omni", "post", "storyboard", "review", "final", "done"]
+    if stage in order and base.get("stage") in order and order.index(base["stage"]) > order.index(stage):
+        return f"this job is already further ({base['stage']}): this {stage} run is an old queued copy"
     hb = base.get("heartbeat")
     if base.get("stage") == stage and base.get("state") == "running" and base.get("worker") == "kaggle-manual" and hb:
         age = (datetime.now(timezone.utc) - datetime.fromisoformat(hb.replace("Z", "+00:00"))).total_seconds()
