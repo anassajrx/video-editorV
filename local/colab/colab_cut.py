@@ -236,10 +236,10 @@ if args.omni:
         # Omni Flash takes 3 s minimum: a shorter clip gets black frames + silence AT THE END up to 3.0 s; the join
         # (colab_finish) keeps only the first `frames` frames of the Omni result, so the black part is removed again
         pad = max(0, 3 * FPS - frames) if om else 0
-        ext = (["-vf", f"tpad=stop_mode=add:stop_duration={pad / FPS + 1:.3f}:color=black", "-af", "apad"] if pad else [])
+        ext = (["-vf", f"tpad=stop_mode=add:stop_duration={pad / FPS + 1:.3f}:color=black", "-af", f"apad,atrim=0:{(frames + pad) / FPS:.4f}"] if pad else [])
         sh(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.4f}", "-t", f"{b - a:.4f}", "-i", OUT] + ext + ["-frames:v", str(frames + pad),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-            "-movflags", "+faststart"] + (["-t", f"{(frames + pad) / FPS:.4f}"] if pad else []) + [dst])
+            "-movflags", "+faststart", dst])
         plan.append({"name": name, "startS": round(a, 4), "endS": round(b, 4), "frames": frames, "omni": om, "padFrames": pad})
         if pad:
             log(f"{name} is {b - a:.1f}s: black end added up to 3.0 s for Omni Flash (removed again at the join)")
