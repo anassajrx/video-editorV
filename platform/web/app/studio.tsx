@@ -438,9 +438,12 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
               <textarea className="input" rows={5} value={notes} onChange={(e) => setNotes(e.target.value)}
                 placeholder="ex. la caption à 0:12 c'est « Stack Overflow », enlève la carte à 0:40, plus de punch au début…" />
               <div className="row" style={{ marginTop: 10 }}>
-                <button className="btn" disabled={busy} onClick={() => act({ action: "review", notes: "" }, "Accepté : le montage final démarre")}>Accepter</button>
-                <button className="btn ghost" disabled={busy || !notes.trim()} onClick={() => act({ action: "review", notes }, "Envoyé : Claude applique tes notes")}>Envoyer mes modifications</button>
+                {/* one button: the notes (if any) go WITH the storyboard straight to the final edit, no new storyboard */}
+                <button className="btn" disabled={busy} onClick={() => act({ action: "review", notes }, notes.trim() ? "Envoyé : Claude applique tes notes et fait le montage final" : "Accepté : le montage final démarre")}>
+                  {notes.trim() ? "Accepter avec mes notes → montage final" : "Accepter tel quel → montage final"}
+                </button>
               </div>
+              <div className="m" style={{ marginTop: 6 }}>Pas de nouveau storyboard : Claude applique tes notes directement dans la vidéo finale (musique et sons compris).</div>
             </div>
           )}
           {msg && <div className="msg">{msg}</div>}
