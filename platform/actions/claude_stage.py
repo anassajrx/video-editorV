@@ -178,6 +178,9 @@ def stage_storyboard(d, st, job, slug, folder):
         .replace("{SLUG}", slug).replace("{CONTEXT}", ctx or "(none)").replace("{SCRIPT}", script or "(none)")
     if post:
         prompt = POST_NOTE.replace("{SLUG}", slug) + prompt
+    anim = (st.st.get("cut") or {}).get("anim") or []
+    if post and anim:
+        prompt += ANIM_NOTE.replace("{RANGES}", ", ".join(f"{a:.2f}-{b:.2f} s" for a, b in anim))
     run_claude(prompt, st, "captions" if post else "retakes", budget_min=90)
     need = [os.path.join(OUT, "storyboard.png"), os.path.join(OUT, "storyboard.md")]
     missing = [p for p in need if not os.path.exists(p)]
@@ -218,17 +221,46 @@ touch edit.mp4): start at step 3 (captions, timed with phrases.json + segments.j
 
 """
 
+ANIM_NOTE = """
 
-def stage_cut(d, st, job, slug, folder):
+MANDATORY, calls to action: these parts of edit.mp4 (seconds, edit.mp4 timeline) are a call to action ("دخل الرابط",
+click the link, the button...): {RANGES}. Omni Flash could not change them, so the footage there still shows the
+user's OLD look. Cover EACH range ENTIRELY with ONE full-screen overlay (FULL_SCREEN_TYPES in src/brand/types.ts, e.g.
+a `momentShot` with a `cursor` that clicks a link/button, or a `momentFlow`), starting at the range start (or up to 0.1 s
+before) and ending exactly at the range end, so the video goes straight back to the user on the next word. The voice and
+the captions keep playing over it. Show it in the storyboard as its own scene.
+"""
+
+
+def stage_recut(d, st, job, slug, folder):
+    """Render the cut again from the takes ALREADY chosen (cut/segments.json): no new take choice. Used after a fix of
+    the renderer (end of the last word, call-to-action parts kept out of Omni). Clips that do not change keep their names."""
+    return stage_cut(d, st, job, slug, folder, reuse=True)
+
+
+def stage_cut(d, st, job, slug, folder, reuse=False):
     """Claude picks the takes; colab_cut.py renders the ungraded cut (+ Omni clips); results -> Drive cut/."""
     raw = os.path.join(REPO, "public", "videos", slug, "raw")
     prep = d.find("prep", folder)
     if not prep:
         raise RuntimeError("No prep results in Drive (jobs/<slug>/prep).")
     fetch_folder(d, prep, raw, st, "fetch", skip=("preview-720p.mp4", "edit.mp4", "segments.json"))
-    st.finish_step("fetch")
     os.makedirs(OUT, exist_ok=True)
     opts = job.get("options", {})
+    if reuse:
+        cut0 = d.find("cut", folder, folder=True)
+        sid0 = cut0 and d.find("segments.json", cut0)
+        if not sid0:
+            raise RuntimeError("No cut/segments.json in Drive: nothing to render again.")
+        d.download(sid0, os.path.join(raw, "segments.json"))
+        for name in ("removals.json", "cut-decisions.md"):
+            fid = d.find(name, cut0)
+            if fid:
+                d.download(fid, os.path.join(raw if name.endswith(".json") else OUT, name))
+        st.log("recut: same takes as before (cut/segments.json), rendered again")
+    st.finish_step("fetch")
+    if reuse:
+        return _render_cut(d, st, job, slug, folder, raw, opts)
     prompt = open(os.path.join(HERE, "prompts", "cut.md"), encoding="utf8").read() \
         .replace("{SLUG}", slug).replace("{CONTEXT}", opts.get("context") or "(none)").replace("{SCRIPT}", opts.get("script") or "(none)")
     run_claude(prompt, st, "retakes", budget_min=45)
@@ -252,6 +284,11 @@ def stage_cut(d, st, job, slug, folder):
                f"run check_cut.py until it prints 0 error(s), and update platform-out/cut-decisions.md. "
                f"Remember: the user's LAST complete take is the best by default.")
         run_claude(fix, st, "retakes", budget_min=20)
+    return _render_cut(d, st, job, slug, folder, raw, opts)
+
+
+def _render_cut(d, st, job, slug, folder, raw, opts):
+    seg = os.path.join(raw, "segments.json")
     # colab_cut.py works on <root>/results/<slug>/ (in.mp4 + final_cut.json)
     root = "/tmp/ve-cut"
     res = os.path.join(root, "results", slug)
@@ -262,8 +299,21 @@ def stage_cut(d, st, job, slug, folder):
     st.update("cut", 0, None, "", message=f"Rendering {n} kept segments")
     cmd = [sys.executable, os.path.join(REPO, "local", "colab", "colab_cut.py"), "--slug", slug, "--root", root,
            "--work", "/tmp/ve-cut-work"]
+    anim = []
     if opts.get("omni"):
         cmd += ["--omni", "--omni-max", "15"]
+        # calls to action ("دخل الرابط"...): Omni refuses to generate them -> kept out of the Omni clips, covered by a
+        # full-screen animation in the storyboard (the voice keeps playing)
+        sys.path.insert(0, os.path.join(REPO, "scripts", "darija"))
+        from cta_ranges import ranges as cta_ranges
+        ph = json.load(open(os.path.join(raw, "phrases.json")))
+        snapped = [[round(a * 30) / 30, round(b * 30) / 30] for a, b in json.load(open(seg))]
+        anim = cta_ranges(ph["phrases"] if isinstance(ph, dict) else ph, snapped)
+        if anim:
+            json.dump(anim, open(os.path.join(res, "omni_skip.json"), "w"))
+            cmd += ["--omni-skip", os.path.join(res, "omni_skip.json")]
+            st.log(f"{len(anim)} call-to-action part(s) kept out of Omni (a full-screen animation will cover them): "
+                   + ", ".join(f"{a:.1f}-{b:.1f}s" for a, b in anim))
     subprocess.run(cmd, check=True)
     st.finish_step("cut")
     cutf = d.folder("cut", folder)
@@ -289,7 +339,16 @@ def stage_cut(d, st, job, slug, folder):
         for p in clips:
             d.upload(p, to, on_progress=lambda a, b, s0=sent: st.update("upload", s0 + a, total, "bytes"))
             sent += os.path.getsize(p)
-        info.update(omni_folder=om, to_omni=to, from_omni=d.folder("from_omni", om), clips=len(clips))
+        keep = sorted(glob.glob(os.path.join(res, "omni", "keep", "*.mp4")))
+        if keep or d.find("keep", om, folder=True):
+            kf = d.folder("keep", om)
+            for f in d.children(kf):
+                d.req("PATCH", f"https://www.googleapis.com/drive/v3/files/{f['id']}", params={"supportsAllDrives": "true"},
+                      json={"trashed": True})
+            for p in keep:
+                d.upload(p, kf)
+        info.update(omni_folder=om, to_omni=to, from_omni=d.folder("from_omni", om), clips=len(clips),
+                    anim=[[a, b] for a, b in anim])
     need_bg = bool(opts.get("background")) and not opts.get("background_file_id")
     if need_bg or opts.get("omni"):  # a frame of the video: for the image AI (new look for Omni) and/or the new background
         from still_frame import extract  # the stillest, sharpest moment: hands at rest, no motion blur
@@ -415,6 +474,10 @@ def main():
 
     if stage == "final":
         return run_stage("final", stage_final)
+    if stage == "recut":
+        if run_stage("cut", stage_recut) == "omni":
+            return
+        stage = "post"
     if stage == "storyboard" and needs_post and not d.find("post", folder, folder=True):
         if run_stage("cut", stage_cut) == "omni":
             return  # waits for the user's Omni Flash clips; the website's Continue starts stage "post"

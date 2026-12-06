@@ -63,10 +63,15 @@ if args.mode == "join":
         plan["clips"][-1]["frames"] += diff
         log(f"plan off by {diff:+d} frame(s): last clip adjusted to match edit_cut.mp4 exactly")
     for c in plan["clips"]:
-        got = [f for f in glob.glob(os.path.join(src_dir, c["name"] + ".*")) if not f.endswith(".json")]
-        src = got[0] if got else os.path.join(orig_dir, c["name"] + ".mp4")
-        used += bool(got)
-        if not got:
+        if c.get("omni") is False:  # a call to action kept out of Omni: original footage, under a full-screen animation
+            src = os.path.join(RES, "omni", "keep", c["name"] + ".mp4")
+            log(f"{c['name']}: original footage (not for Omni, a full-screen animation covers it)")
+            got = None
+        else:
+            got = [f for f in glob.glob(os.path.join(src_dir, c["name"] + ".*")) if not f.endswith(".json")]
+            src = got[0] if got else os.path.join(orig_dir, c["name"] + ".mp4")
+            used += bool(got)
+        if got == []:
             log(f"!! {c['name']}: no Omni version in from_omni/, using the original clip")
         dst = os.path.join(W, c["name"] + ".mp4")
         n = c["frames"]
@@ -104,7 +109,7 @@ if args.mode == "join":
     if a != b:
         raise SystemExit(f"Joined video has {a} frames, edit_cut.mp4 has {b}: not saving (captions would drift).")
     shutil.copy(out, os.path.join(RES, "edit_omni.mp4"))
-    log(f"edit_omni.mp4: {used}/{len(plan['clips'])} clips from Omni Flash, {a} frames = edit_cut.mp4, original voice")
+    log(f"edit_omni.mp4: {used}/{sum(c.get('omni', True) is not False for c in plan['clips'])} clips from Omni Flash, {a} frames = edit_cut.mp4, original voice")
     sys.exit(0)
 
 # ---- finish ----

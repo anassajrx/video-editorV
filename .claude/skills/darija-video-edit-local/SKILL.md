@@ -356,6 +356,12 @@ caption lines, anything skipped. Tell the user the paths. Commit the edit (never
   "ماشي ضروري…" on that video). Remove the junk before the first sentence / after the last (ghosts like
   "اشتركوا في القناة", breaths). After build_cut, ALWAYS run `scripts/darija/check_cut.py phrases.json segments.json`
   until 0 errors; the platform runs it again and stops the job if errors remain.
+- 2026-12-06 (platform, Omni Flash): Omni Flash refuses to generate a call to action ("دخل الرابط", click the link,
+  press the button). Those words stay in the video, but they are kept OUT of the Omni clips (`scripts/darija/cta_ranges.py`
+  finds them, colab_cut.py `--omni-skip` makes them their own `anim_NN` clip of original footage) and the storyboard
+  covers each one ENTIRELY with ONE full-screen animation (momentShot with a cursor click, momentFlow...), then goes
+  straight back to the user on the next word. Also: never end the video exactly on Whisper's last word end (soft
+  endings like "...ité" are cut): colab_cut.py keeps the last word until its sound really fades.
 - 2026-11-18 (round 2): The VERY FIRST frame shows the user (never open on a screen). To show a screen at the start,
   use a split screen: `split` ranges in edit.json move the footage into a left panel (Footage SPLIT) and a `splitShot`
   overlay fills the right. Push-ins: `pushOrigin: "50% 0%"` when the head is near the top (bottom-origin push-ins

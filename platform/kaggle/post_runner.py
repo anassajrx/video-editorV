@@ -110,7 +110,7 @@ def run(job, d, st, here):
         if not om:
             raise RuntimeError("No cut/omni folder in Drive.")
         lst += [(f, os.path.join(RES, "omni")) for f in d.children(om) if f["name"] == "omni_plan.json"]
-        for sub in ("to_omni", "from_omni"):
+        for sub in ("to_omni", "from_omni", "keep"):
             sf = d.find(sub, om, folder=True)
             if sf:
                 lst += [(f, os.path.join(RES, "omni", sub)) for f in d.children(sf) if not f["mimeType"].endswith("folder")]

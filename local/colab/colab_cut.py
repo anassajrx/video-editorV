@@ -29,6 +29,9 @@ p.add_argument("--root", default="/content/drive/MyDrive/video-editor")
 p.add_argument("--work", default="/content/work_cut")
 p.add_argument("--omni", action="store_true")
 p.add_argument("--omni-max", type=float, default=15.0)
+p.add_argument("--omni-skip", default=None, help="JSON file [[start, end], ...] in OUTPUT seconds: parts NOT sent to Omni "
+               "(a call to action Omni refuses to generate: 'click the link'...). They become their own clip (omni/keep/), "
+               "covered later by a full-screen animation.")
 args = p.parse_args()
 RES = os.path.join(args.root, "results", args.slug)
 W = args.work
@@ -56,6 +59,27 @@ if isinstance(cut, dict):
     cut = cut["segments"]
 snap = lambda t: round(t * FPS) / FPS  # noqa: E731
 segs = [(snap(a), snap(b)) for a, b in cut if snap(b) - snap(a) >= 1 / FPS]
+# the video's last word: Whisper ends words early on soft endings ("...ité"); keep the sound until it really fades
+if segs:
+    a, b = segs[-1]
+    pcm = sh(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, b - 1.0):.3f}", "-i", os.path.join(RES, "in.mp4"), "-t", "1.7", "-vn",
+              "-f", "f32le", "-ar", str(SR), "-ac", "1", "-"], text=False).stdout
+    X = np.frombuffer(pcm, dtype=np.float32)
+    off = b - max(0.0, b - 1.0)
+    win = int(0.02 * SR)
+    rms = lambda x: 20 * np.log10(np.sqrt((x ** 2).mean()) + 1e-9)  # noqa: E731
+    if len(X) > int((off + 0.1) * SR):
+        thr = rms(X[:int(off * SR)]) - 22  # 22 dB under the speech level of the last second
+        quiet, t = 0, off
+        while t < off + 0.6 and int((t + 0.02) * SR) <= len(X):
+            quiet = quiet + 1 if rms(X[int(t * SR):int(t * SR) + win]) < thr else 0
+            t += 0.02
+            if quiet >= 3:
+                break
+        new_b = snap(b + max(0.0, t - off - 0.04) + 0.06)
+        if new_b > b:
+            log(f"last word: kept {new_b - b:.2f}s more so it is not cut while it still sounds")
+            segs[-1] = (a, new_b)
 log(f"final cut: {len(segs)} segments, {sum(b - a for a, b in segs):.1f}s")
 
 # ---- render the kept segments (same as render-segments.mjs: frame-snapped, 8 ms fades), no grade ----
@@ -105,41 +129,84 @@ if args.omni:
     A = np.frombuffer(pcm, dtype=np.float32)
     db = lambda s, e: 20 * np.log10(np.sqrt((A[int(s * SR):int(e * SR)] ** 2).mean()) + 1e-9)  # noqa: E731
     mx = args.omni_max - 0.2  # margin
-    cuts_at = [0.0]
-    for s, e in bounds:
-        # close the current clip before this segment if adding it would exceed the limit
-        if e - cuts_at[-1] > mx and s - cuts_at[-1] > 0.5:
-            cuts_at.append(s)
-        # a single segment still too long: split it at quiet points
-        while e - cuts_at[-1] > mx:
-            lo, hi = cuts_at[-1] + mx * 0.6, cuts_at[-1] + mx
-            cand = np.arange(lo, hi, 0.02)
-            q = min(cand, key=lambda x: db(x - 0.03, x + 0.03))
-            cuts_at.append(round(q * FPS) / FPS)
-    cuts_at.append(total)
-    # frame-exact boundaries: each clip gets fb[k+1]-fb[k] frames, so the clips add up to the cut's REAL frame count
+    skip = []  # parts not sent to Omni (call to action): hard boundaries, their own clip
+    if args.omni_skip and os.path.exists(args.omni_skip):
+        for a, b in sorted(json.load(open(args.omni_skip))):
+            a, b = max(0.0, a), min(total, b)
+            if b - a < 0.2:
+                continue
+            if skip and a <= skip[-1][1] + 0.3:
+                skip[-1] = (skip[-1][0], max(skip[-1][1], b))
+            else:
+                skip.append((a, b))
+    spans, t = [], 0.0
+    for a, b in skip:
+        if a - t > 0.05:
+            spans.append((t, a, True))
+        spans.append((max(a, t), b, False))
+        t = b
+    if total - t > 0.05:
+        spans.append((t, total, True))
+    cuts_at, flags = [0.0], []
+    for sa, sb, om in spans:
+        if not om:
+            cuts_at.append(sb)
+            flags.append(False)
+            continue
+        loc = [sa]
+        for s, e in bounds:
+            s, e = max(s, sa), min(e, sb)
+            if e <= s:
+                continue
+            # close the current clip before this segment if adding it would exceed the limit
+            if e - loc[-1] > mx and s - loc[-1] > 0.5:
+                loc.append(s)
+            # a single segment still too long: split it at quiet points
+            while e - loc[-1] > mx:
+                lo, hi = loc[-1] + mx * 0.6, loc[-1] + mx
+                cand = np.arange(lo, hi, 0.02)
+                q = min(cand, key=lambda x: db(x - 0.03, x + 0.03))
+                loc.append(round(q * FPS) / FPS)
+        loc.append(sb)
+        for x in loc[1:]:
+            cuts_at.append(x)
+            flags.append(True)
+    # frame-exact boundaries: the clips add up to the cut's REAL frame count
     # (rounding each clip on its own drifted by a few frames -> the Omni join was refused)
     n_out = int(sh(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames",
                     "-of", "csv=p=0", OUT]).stdout.strip())
-    fb = [0] + [round(x * FPS) for x in cuts_at[1:-1]] + [n_out]
-    fb = [f for i, f in enumerate(fb) if i == 0 or i == len(fb) - 1 or fb[i - 1] < f < n_out]
-    cuts_at = [f / FPS for f in fb]
+    ends = [min(n_out, round(x * FPS)) for x in cuts_at[1:]]
+    ends[-1] = n_out
+    pieces, prev = [], 0
+    for e, om in zip(ends, flags):
+        if e > prev:
+            pieces.append((prev, e, om))
+            prev = e
     odir = os.path.join(RES, "omni", "to_omni")
-    os.makedirs(odir, exist_ok=True)
-    os.makedirs(os.path.join(RES, "omni", "from_omni"), exist_ok=True)
-    plan = []
-    for k, (a, b) in enumerate(zip(cuts_at, cuts_at[1:]), 1):
-        name = f"clip_{k:02d}"
-        frames = round(b * FPS) - round(a * FPS)
-        dst = os.path.join(odir, f"{name}.mp4")
+    kdir = os.path.join(RES, "omni", "keep")
+    for dd in (odir, kdir, os.path.join(RES, "omni", "from_omni")):
+        os.makedirs(dd, exist_ok=True)
+    plan, k_omni, k_keep = [], 0, 0
+    for fa, fb_, om in pieces:
+        a, b, frames = fa / FPS, fb_ / FPS, fb_ - fa
+        if om:
+            k_omni += 1
+            name, dst = f"clip_{k_omni:02d}", os.path.join(odir, f"clip_{k_omni:02d}.mp4")
+        else:
+            k_keep += 1
+            name, dst = f"anim_{k_keep:02d}", os.path.join(kdir, f"anim_{k_keep:02d}.mp4")
         sh(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.4f}", "-i", OUT, "-t", f"{b - a:.4f}", "-frames:v", str(frames),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
             "-movflags", "+faststart", dst])
-        plan.append({"name": name, "startS": round(a, 4), "endS": round(b, 4), "frames": frames})
+        plan.append({"name": name, "startS": round(a, 4), "endS": round(b, 4), "frames": frames, "omni": om})
+        if om and b - a < 3:
+            log(f"!! {name} is {b - a:.1f}s: shorter than Omni Flash's 3 s minimum")
+    if k_keep:
+        log(f"{k_keep} call-to-action part(s) kept out of Omni (omni/keep/): a full-screen animation covers them")
     info = json.loads(sh(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-select_streams", "v:0", "-of", "json", OUT]).stdout)
     w, h = info["streams"][0]["width"], info["streams"][0]["height"]
     json.dump({"fps": FPS, "width": w, "height": h, "totalS": round(total, 4), "clips": plan},
               open(os.path.join(RES, "omni", "omni_plan.json"), "w"), indent=1)
-    lens = [c["endS"] - c["startS"] for c in plan]
-    log(f"Omni: {len(plan)} clips ({min(lens):.1f}-{max(lens):.1f}s) in results/{args.slug}/omni/to_omni/")
+    lens = [c["endS"] - c["startS"] for c in plan if c["omni"]]
+    log(f"Omni: {len(lens)} clips ({min(lens):.1f}-{max(lens):.1f}s) in results/{args.slug}/omni/to_omni/")
 log(f"Part B done in {(time.time() - T0) / 60:.1f} min")

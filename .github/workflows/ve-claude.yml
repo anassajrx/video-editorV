@@ -3,7 +3,7 @@ name: ve-claude
 on:
   workflow_dispatch:
     inputs:
-      stage: {description: "storyboard, post (after Omni clips) or final", required: true, default: "storyboard"}
+      stage: {description: "storyboard, post (after Omni clips), final, or recut (render the cut again, same takes)", required: true, default: "storyboard"}
       job_folder_id: {description: "Drive folder of the job", required: true}
   push:  # tests on claude/** branches: platform/test-claude.json = {"stage": "...", "job_folder_id": "..."}
     branches: ["claude/**"]
