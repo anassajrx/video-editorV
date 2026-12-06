@@ -214,6 +214,15 @@ if args.mic:
                 sys.exit("The mic file could not be synced with this video (see above).")
             continue
         MIC["file"] = os.path.basename(mic_src)
+        # where the mic has no speech but the phone does (mic started late / stopped mid-word), keep the phone's sound
+        try:
+            from mic_sync import fill_gaps  # noqa: E402
+            filled = os.path.join(W, "in_mic_filled.mp4")
+            MIC["phoneFill"] = fill_gaps(IN, synced, filled)
+            if MIC["phoneFill"]:
+                os.replace(filled, synced)
+        except Exception as e:  # noqa: BLE001  the mic track alone is still usable
+            log(f"   mic gap check skipped: {e}")
         os.replace(synced, IN)
         log(f"mic synced: {MIC['file']}, offset {MIC['offsetS']:+.3f}s, drift {MIC['driftPpm']:+.0f} ppm, worst check error {MIC['worstErrorMs']} ms")
         break

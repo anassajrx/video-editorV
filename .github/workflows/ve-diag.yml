@@ -22,7 +22,7 @@ jobs:
       - run: pip install -q requests six kaggle numpy
       - name: ffmpeg (only to add a frame)
         run: |
-          if grep -q '"frame": *true\|"levels"' platform/diag.json; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; fi
+          if grep -q '"frame": *true\|"levels"\|"mic_fill"' platform/diag.json; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; fi
       - name: Kaggle kernels
         run: |
           for k in ve-prep ve-post; do echo "$k: $(kaggle kernels status $KAGGLE_USERNAME/$k 2>&1 | tail -1)"; done
@@ -66,6 +66,22 @@ jobs:
                   a0, a1 = cfg["snippet"]
                   subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(a0), "-to", str(a1), "-i", "/tmp/in.mp4", "-vn", "-ac", "1", "-ar", "16000", "/tmp/snippet.wav"], check=True)
                   print("snippet uploaded:", bool(d.upload("/tmp/snippet.wav", folder, mime="audio/wav")))
+          if cfg.get("mic_fill"):  # repair prep/in.mp4: the phone's own sound where the mic track has no speech (mic stopped early)
+              import subprocess
+              sys.path.insert(0, "local/colab")
+              from mic_sync import fill_gaps, _pcm, _xcorr_lag
+              prep = d.find("prep", folder)
+              old = d.find("in.mp4", prep)
+              d.download(old, "/tmp/in.mp4")
+              d.download(cfg["mic_fill"], "/tmp/phone.mov")
+              lag, strength = _xcorr_lag(_pcm("/tmp/phone.mov")[:8000 * 120], _pcm("/tmp/in.mp4")[:8000 * 120])
+              print(f"phone vs in.mp4: lag {lag / 8:.1f} ms, match {strength:.0f}")
+              if abs(lag) > 160 or strength < 8:
+                  raise SystemExit("the phone video does not line up with in.mp4: nothing changed")
+              rs = fill_gaps("/tmp/phone.mov", "/tmp/in.mp4", "/tmp/in_filled.mp4")
+              if rs:
+                  d.upload("/tmp/in_filled.mp4", prep, name="in.mp4", mime="video/mp4")  # same file, new content (Drive keeps the old version)
+                  print("prep/in.mp4 updated")
           if cfg.get("restore_final"):  # a stray run overwrote a finished job: put back "final done" (the final files are kept)
               steps = [("fetch", "Download the work"), ("notes", "Claude: apply your notes"), ("sfx", "Claude: music + sound effects"),
                        ("qa", "Claude: checks (face rule, stills)"), ("render", "Render the video"), ("master", "Final loudness + preview"),

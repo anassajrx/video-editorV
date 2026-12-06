@@ -2,6 +2,7 @@
 
 Library:  from mic_sync import sync_mic;  report = sync_mic(video_mp4, mic_file, out_mp4)
 CLI:      python mic_sync.py <video.mp4> <mic.wav|m4a|mp3|...> <out.mp4>
+          python mic_sync.py --fill <video_with_phone_sound> <video_with_mic_sound> <out.mp4>   (gaps only)
 
 How: both tracks are band-passed (voice, 300-3000 Hz) and compared at 8 kHz.
   1. global offset: FFT cross-correlation of the whole recordings (works whichever device started first)
@@ -149,5 +150,88 @@ def sync_mic(video, mic, out, verbose=True):
             "checkPoints": len(chk), "worstErrorMs": None if worst is None else round(worst, 1)}
 
 
+def _pcm48(path):
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-f", "f32le", "-ar", "48000", "-ac", "2", "-"], capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"cannot read audio from {path}: {r.stderr.decode()[-500:]}")
+    return np.frombuffer(r.stdout, dtype=np.float32).reshape(-1, 2).astype(np.float64)
+
+
+def fill_gaps(phone, synced, out, verbose=True):
+    """Where the PHONE hears the speaker but the mic track is dead (the mic recorder started late / stopped early / dropped
+    out: "البلايص قلال" became "البلايص ق" because the mic file ended mid-word), use the phone's own sound there, level-
+    matched, with 30 ms crossfades. `phone` = the video with its original sound, `synced` = the same video with the mic
+    track (from sync_mic). Writes `out` (video copied). Returns the patched ranges [[start, end], ...] in seconds."""
+    log = print if verbose else (lambda *a, **k: None)
+    P, M = _pcm48(phone), _pcm48(synced)
+    n = min(len(P), len(M))
+    P, M = P[:n], M[:n]
+    hop = 960  # 20 ms
+    k = n // hop
+    db = lambda x: 20 * np.log10(np.sqrt((x[:k * hop].reshape(k, hop, 2) ** 2).mean(axis=(1, 2))) + 1e-9)  # noqa: E731
+    vp = _pcm(phone)  # voice band of the phone: speech, not rumble
+    vk = len(vp) // 160
+    pv = 20 * np.log10(np.sqrt((vp[:vk * 160].reshape(vk, 160) ** 2).mean(axis=1)) + 1e-9)
+    pv = np.pad(pv, (0, max(0, k - vk)), constant_values=-120)[:k]
+    pd, md = db(P), db(M)
+    p_floor, m_floor = np.percentile(pd, 10), np.percentile(md[md > -150], 10) if (md > -150).any() else -150
+    p_speech = np.percentile(pv, 90)
+    talk = (pv > p_speech - 20) & (pd > p_floor + 12)          # the phone hears speech
+    dead = (md < m_floor + 6) | (md < -100)                    # the mic has (almost) nothing
+    both = talk & ~dead
+    if both.sum() < 50:
+        log("mic gaps: not enough common speech to compare levels, nothing patched")
+        return []
+    gain = 10 ** (np.median(md[both] - pd[both]) / 20)
+    miss = talk & dead
+    # close short holes (a word has short pauses), keep real gaps (>= 60 ms of missing speech), then widen each one
+    # while the mic stays dead and the phone still hears something (the soft start / end of the word)
+    idx = np.flatnonzero(miss)
+    ranges = []
+    for t in idx:
+        if ranges and t - ranges[-1][1] <= 10:
+            ranges[-1][1] = t + 1
+        else:
+            ranges.append([t, t + 1])
+    ranges = [r for r in ranges if miss[r[0]:r[1]].sum() >= 3]
+    soft = dead & (pd > p_floor + 6)
+    for r in ranges:
+        while r[0] > 0 and soft[r[0] - 1]:
+            r[0] -= 1
+        while r[1] < k and soft[r[1]]:
+            r[1] += 1
+    if not ranges:
+        log("mic gaps: none (the mic covers all the speech)")
+        return []
+    out_a = M.copy()
+    fade = 1440  # 30 ms
+    for a, b in ranges:
+        s0, s1 = max(0, a * hop - fade), min(n, b * hop + fade)
+        w = np.ones(s1 - s0)
+        w[:fade] = np.linspace(0, 1, min(fade, len(w)))[:fade] if s0 > 0 else 1
+        if s1 < n:
+            w[-fade:] = np.linspace(1, 0, fade)
+        out_a[s0:s1] = M[s0:s1] * (1 - w[:, None]) + P[s0:s1] * gain * w[:, None]
+    wav = out + ".fill.wav"
+    import wave
+    with wave.open(wav, "wb") as f:
+        f.setnchannels(2)
+        f.setsampwidth(2)
+        f.setframerate(48000)
+        f.writeframes((np.clip(out_a, -1, 1) * 32767).astype("<i2").tobytes())
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", synced, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                        "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", out], capture_output=True, text=True)
+    import os
+    os.remove(wav)
+    if r.returncode != 0:
+        raise RuntimeError("mic gap mux failed: " + r.stderr[-1500:])
+    rs = [[round(float(a * hop / 48000), 2), round(float(b * hop / 48000), 2)] for a, b in ranges]
+    log(f"mic gaps: the phone's sound fills {len(rs)} part(s) where the mic had no speech: {rs} (gain {20 * np.log10(gain):+.1f} dB)")
+    return rs
+
+
 if __name__ == "__main__":
-    print(json.dumps(sync_mic(*sys.argv[1:4]), indent=1))
+    if sys.argv[1] == "--fill":
+        print(json.dumps(fill_gaps(*sys.argv[2:5])))
+    else:
+        print(json.dumps(sync_mic(*sys.argv[1:4]), indent=1))
