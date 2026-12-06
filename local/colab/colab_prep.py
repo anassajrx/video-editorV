@@ -129,7 +129,8 @@ local_src = os.path.join(W, "src" + os.path.splitext(src)[1])
 shutil.copy(src, local_src)  # reading big files straight from Drive is slow and flaky
 IN = os.path.join(W, "in.mp4")
 # 4K / 60 fps / HDR iPhone clips -> 1080p (short side), 30 fps, SDR. GPU (NVENC) when available, else CPU.
-_pr = json.loads(sh(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,color_transfer",
+_pr = json.loads(sh(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                     "stream=width,height,color_transfer,codec_name,pix_fmt,r_frame_rate,avg_frame_rate:stream_side_data=rotation",
                      "-of", "json", local_src]).stdout)["streams"][0]
 HDR = _pr.get("color_transfer", "") in ("arib-std-b67", "smpte2084")
 SCALE = "scale='if(gt(iw,ih),-2,min(1080,iw))':'if(gt(iw,ih),min(1080,ih),-2)':flags=lanczos"
@@ -147,10 +148,37 @@ def convert(gpu, tonemap):
         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", IN], "convert", SRC_DUR)
 
 
+def _fps(x):
+    a, _, b = (x or "0/1").partition("/")
+    return float(a) / float(b or 1) if float(b or 1) else 0.0
+
+
 SRC_DUR = float(json.loads(sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", local_src]).stdout)["format"]["duration"])
 prog("convert", 0, round(SRC_DUR, 1), "s")
 _t = time.time()
-for gpu, tm in ((True, HDR), (False, HDR), (False, False)):
+_rot = any(int(float(d.get("rotation", 0) or 0)) % 360 for d in _pr.get("side_data_list", []) or [])
+# already right (iPhone 1080p 30 fps, HDR off, "Most Compatible" = H.264): no re-encode, the video is copied as is
+READY = (not HDR and _pr.get("codec_name") == "h264" and _pr.get("pix_fmt") == "yuv420p" and not _rot
+         and min(_pr.get("width") or 0, _pr.get("height") or 0) == 1080
+         and abs(_fps(_pr.get("r_frame_rate")) - 30) < 0.01 and abs(_fps(_pr.get("avg_frame_rate")) - 30) < 0.05)
+if READY:
+    try:
+        sh(["ffmpeg", "-v", "error", "-y", "-i", local_src, "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", IN])
+        _n = int(sh(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets",
+                     "-of", "csv=p=0", IN]).stdout.strip() or 0)
+        _vd = float(json.loads(sh(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "json",
+                                   IN]).stdout)["streams"][0].get("duration") or 0)
+        if _vd and abs(_n - _vd * 30) > 2:  # not truly constant 30 fps: convert after all
+            raise RuntimeError(f"frame count {_n} vs {_vd * 30:.0f}")
+        prog("convert", round(SRC_DUR, 1), round(SRC_DUR, 1), "s")
+        log(f"already 1080p 30 fps SDR H.264: copied as is, no conversion ({(time.time() - _t):.0f} s)")
+    except RuntimeError as e:
+        log(f"   (copy as is not possible: {str(e).splitlines()[-1][:120]}), converting")
+        READY = False
+elif not HDR:
+    log(f"no HDR: no tone-map ({_pr.get('codec_name')}, {_pr.get('r_frame_rate')} fps): converting to H.264 CFR 30 fps")
+for gpu, tm in (() if READY else ((True, HDR), (False, HDR), (False, False))):
     try:
         convert(gpu, tm)
         log(f"converted with {'GPU' if gpu else 'CPU'}{' + HDR tone-map' if tm else ''} in {(time.time() - _t) / 60:.1f} min")
@@ -158,7 +186,8 @@ for gpu, tm in ((True, HDR), (False, HDR), (False, False)):
     except RuntimeError as e:
         log(f"   ({'GPU' if gpu else 'CPU'}{' + tone-map' if tm else ''} conversion not available here: {str(e).splitlines()[-1][:120]})")
 else:
-    sys.exit("Video conversion failed (see above).")
+    if not READY:
+        sys.exit("Video conversion failed (see above).")
 info = json.loads(sh(["ffprobe", "-v", "error", "-show_entries", "stream=width,height:format=duration", "-of", "json", IN]).stdout)
 DUR = float(info["format"]["duration"])
 wh = [(s.get("width"), s.get("height")) for s in info["streams"] if s.get("width")][0]

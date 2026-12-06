@@ -42,14 +42,16 @@ def machine_stats():
 
 class Status:
     def __init__(self, drive, job_folder, stage, steps, base=None, worker=""):
-        """steps: list of (id, label, weight). base: existing status dict to continue (keeps history)."""
+        """steps: list of (id, label, weight[, est_s]). est_s = typical seconds of the step (for the remaining-time estimate
+        of steps without real counts, e.g. Claude's work). base: existing status dict to continue (keeps history)."""
         self.d, self.folder = drive, job_folder
         self.fid = drive.find("status.json", job_folder)
         st = dict(base or {})
         st.update({"stage": stage, "state": "running", "worker": worker, "error": None, "message": "",
-                   "steps": [{"id": i, "label": lb, "weight": w, "state": "pending", "done": None, "total": None, "unit": "",
-                              "started": None, "finished": None} for i, lb, w in steps],
-                   "current": None, "percent": 0.0, "eta_s": None, "stage_started": now_iso()})
+                   "steps": [{"id": x[0], "label": x[1], "weight": x[2], "est_s": x[3] if len(x) > 3 else None, "state": "pending",
+                              "done": None, "total": None, "unit": "", "started": None, "finished": None, "eta_s": None}
+                             for x in steps],
+                   "current": None, "percent": 0.0, "eta_s": None, "stage_eta_s": None, "stage_started": now_iso()})
         st.setdefault("history", [])
         st.setdefault("log", [])
         st.setdefault("console", [])
@@ -169,14 +171,29 @@ class Status:
             elif s["state"] == "running" and s["total"]:
                 acc += s["weight"] * min(1.0, (s["done"] or 0) / s["total"])
         self.st["percent"] = round(100 * acc / tot, 1)
+        # remaining time: measured rate when the step has real counts (bytes, frames), else its typical duration
         cur = self.st["current"]
         s = self._step(cur) if cur else None
-        self.st["eta_s"] = None
-        if s and s["state"] == "running" and s["total"] and cur in self._t0:
-            t0, d0 = self._t0[cur]
-            dt, dd = time.time() - t0, (s["done"] or 0) - d0
-            if dt > 5 and dd > 0:
-                self.st["eta_s"] = round((s["total"] - s["done"]) * dt / dd)
+        rem = None
+        if s and s["state"] == "running":
+            if s["total"] and cur in self._t0:
+                t0, d0 = self._t0[cur]
+                dt, dd = time.time() - t0, (s["done"] or 0) - d0
+                if dt > 5 and dd > 0:
+                    rem = round((s["total"] - s["done"]) * dt / dd)
+            if rem is None and s.get("est_s"):
+                t0 = self._t0.get(cur, (time.time(), 0))[0]
+                rem = round(max(20, s["est_s"] - (time.time() - t0)))
+        for x in self.st["steps"]:
+            x["eta_s"] = rem if x is s else None
+        self.st["eta_s"] = rem
+        pend = [x for x in self.st["steps"] if x["state"] == "pending"]
+        if rem is not None and all(x.get("est_s") for x in pend):
+            self.st["stage_eta_s"] = rem + sum(x["est_s"] for x in pend)
+        elif s is None and pend and all(x.get("est_s") for x in pend):
+            self.st["stage_eta_s"] = sum(x["est_s"] for x in pend)
+        else:
+            self.st["stage_eta_s"] = None
 
     def done(self, next_stage=None, state="done", message=""):
         with self.lock:
@@ -185,7 +202,7 @@ class Status:
                     s["state"], s["finished"] = "done", now_iso()
                 elif s["state"] == "pending":
                     s["state"] = "skipped"
-            self.st.update({"state": state, "message": message, "percent": 100.0, "eta_s": None, "current": None})
+            self.st.update({"state": state, "message": message, "percent": 100.0, "eta_s": None, "stage_eta_s": None, "current": None})
             self.st["history"].append({"stage": self.st["stage"], "started": self.st.get("stage_started"), "finished": now_iso(),
                                        "state": state, "worker": self.st.get("worker")})
             if next_stage:
@@ -219,7 +236,13 @@ class Status:
                 raise
 
     def _loop(self):
+        n = 0
         while not self._stop.wait(1.0):
+            n += 1
+            if n % 15 == 0 and self.st.get("state") == "running":  # the countdown keeps moving between updates
+                with self.lock:
+                    self._recompute()
+                    self.dirty = True
             age = time.time() - self.last_write
             if (self.dirty and age >= 3) or age >= 20:
                 self.flush()

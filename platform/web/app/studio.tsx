@@ -3,9 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 type Vid = { id: string; name: string; size?: string; modifiedTime?: string };
 type JobRow = { id: string; name: string; created?: string; stage?: string; state?: string; percent?: number; message?: string; heartbeat?: string };
-type Step = { id: string; label: string; state: string; done: number | null; total: number | null; unit: string };
+type Step = { id: string; label: string; state: string; done: number | null; total: number | null; unit: string; eta_s?: number | null };
 type Status = {
-  slug?: string; stage?: string; state?: string; percent?: number; eta_s?: number | null; message?: string; error?: string | null;
+  slug?: string; stage?: string; state?: string; percent?: number; eta_s?: number | null; stage_eta_s?: number | null; message?: string; error?: string | null;
   heartbeat?: string; steps?: Step[]; current?: string | null; video?: { name?: string; id?: string };
   storyboard?: { folder_id?: string; png?: string; md?: string };
   live?: { stage?: string; items?: { name: string; id: string; at: string }[] }; final?: { folder_id?: string; video?: string; preview?: string };
@@ -299,7 +299,7 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
           <div className="meta">
             {st.video?.name && <span>{st.video.name}</span>}
             {st.prep?.duration_s && <span>{fmtSecs(st.prep.duration_s)} après nettoyage</span>}
-            {st.eta_s != null && running && <span>≈ {fmtSecs(st.eta_s)} restantes pour cette étape</span>}
+            {running && (st.stage_eta_s ?? st.eta_s) != null && <span>⏱ ≈ {fmtSecs(Math.max(10, (st.stage_eta_s ?? st.eta_s)! - ago(st.heartbeat)))} restantes{st.stage_eta_s == null ? " pour cette étape" : ""}</span>}
           </div>
         </div>
         <div className="big-pct">{Math.round(st.percent || 0)}%</div>
@@ -347,7 +347,7 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
             <div key={s.id} className={`step ${s.state}`}>
               <span className="ic">{s.state === "done" ? "✓" : s.state === "error" ? "!" : ""}</span>
               <span>{s.label}</span>
-              <span className="cnt">{count(s)}</span>
+              <span className="cnt">{count(s)}{s.state === "running" && running && s.eta_s != null ? ` · ≈ ${fmtSecs(Math.max(5, s.eta_s - ago(st.heartbeat)))} restantes` : ""}</span>
               {s.state === "running" && <div className="sub"><div className={`bar ${!s.total ? "indet" : ""}`}><i style={{ width: `${s.total ? Math.min(100, (100 * (s.done || 0)) / s.total) : 0}%` }} /></div></div>}
             </div>
           ))}

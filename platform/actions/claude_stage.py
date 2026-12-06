@@ -36,18 +36,18 @@ from status import Status, now_iso  # noqa: E402
 PROGRESS_FILE = "/tmp/ve-progress.json"
 OUT = os.path.join(REPO, "platform-out")
 
-STAGES = {
-    "cut": [("fetch", "Download the prep results", 10), ("retakes", "Claude: choose the takes", 45),
-            ("cut", "Render the cut (+ Omni clips)", 30), ("upload", "Save to Drive", 15)],
-    "storyboard": [("fetch", "Download the prep results", 8), ("retakes", "Claude: choose the takes", 14),
-                   ("cut", "Cut, loudness, grade", 14), ("captions", "Claude: captions", 18),
-                   ("graphics", "Claude: graphics plan + face check", 18), ("storyboard", "Claude: storyboard", 16),
-                   ("upload", "Save to Drive", 12)],
-    "revise": [("fetch", "Download the work", 8), ("notes", "Claude: apply your notes", 45),
-               ("storyboard", "Claude: new storyboard", 35), ("upload", "Save to Drive", 12)],
-    "final": [("fetch", "Download the work", 6), ("notes", "Claude: apply your notes", 20),
-              ("sfx", "Claude: music + sound effects", 8), ("qa", "Claude: checks (face rule, stills)", 10),
-              ("render", "Render the video", 40), ("master", "Final loudness + preview", 6), ("upload", "Save to Drive", 10)],
+STAGES = {  # (id, label, weight %, typical seconds for a ~1 min video: the remaining-time estimate of Claude's steps)
+    "cut": [("fetch", "Download the prep results", 10, 40), ("retakes", "Claude: choose the takes", 45, 240),
+            ("cut", "Render the cut (+ Omni clips)", 30, 120), ("upload", "Save to Drive", 15, 60)],
+    "storyboard": [("fetch", "Download the prep results", 8, 60), ("retakes", "Claude: choose the takes", 14, 300),
+                   ("cut", "Cut, loudness, grade", 14, 240), ("captions", "Claude: captions", 18, 300),
+                   ("graphics", "Claude: graphics plan + face check", 18, 420), ("storyboard", "Claude: storyboard", 16, 360),
+                   ("upload", "Save to Drive", 12, 90)],
+    "revise": [("fetch", "Download the work", 8, 60), ("notes", "Claude: apply your notes", 45, 600),
+               ("storyboard", "Claude: new storyboard", 35, 360), ("upload", "Save to Drive", 12, 90)],
+    "final": [("fetch", "Download the work", 6, 60), ("notes", "Claude: apply your notes", 20, 600),
+              ("sfx", "Claude: music + sound effects", 8, 240), ("qa", "Claude: checks (face rule, stills)", 10, 300),
+              ("render", "Render the video", 40, 300), ("master", "Final loudness + preview", 6, 60), ("upload", "Save to Drive", 10, 90)],
 }
 
 
@@ -167,6 +167,10 @@ def stage_storyboard(d, st, job, slug, folder):
         raise RuntimeError("No prep results in Drive (jobs/<slug>/prep). Run the prep first.")
     post = d.find("post", folder, folder=True)
     if post:  # Omni / background done on Kaggle: edit.mp4 is final length, swapped, graded
+        with st.lock:  # takes + cut were done before Omni: not part of this run (keeps the remaining time right)
+            for x in st.st["steps"]:
+                if x["id"] in ("retakes", "cut"):
+                    x["state"] = "skipped"
         fetch_folder(d, prep, raw, st, "fetch", skip=("preview-720p.mp4", "edit.mp4", "segments.json", "meta.json"))
         fetch_folder(d, post, raw, st, "fetch", skip=("compare-background.mp4", "background_clean.png", "preview-720p.mp4"))
         cut = d.find("cut", folder, folder=True)
@@ -524,7 +528,7 @@ def stage_final(d, st, job, slug, folder):
     # render with real frame progress (render-chunks prints "PROGRESS done/total frames")
     os.makedirs(os.path.join(REPO, "out"), exist_ok=True)
     raw_out = os.path.join(REPO, "out", f"{slug}-final.mp4")
-    pr = subprocess.Popen(["node", "scripts/render-chunks.mjs", slug, raw_out, "90", "18"], cwd=REPO,
+    pr = subprocess.Popen(["node", "scripts/render-chunks.mjs", slug, raw_out, "0", "18"], cwd=REPO,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     tail = []
     st.update("render", 0, None, "frames", message="Bundling the video")
