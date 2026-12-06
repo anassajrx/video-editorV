@@ -7,7 +7,8 @@ type Step = { id: string; label: string; state: string; done: number | null; tot
 type Status = {
   slug?: string; stage?: string; state?: string; percent?: number; eta_s?: number | null; message?: string; error?: string | null;
   heartbeat?: string; steps?: Step[]; current?: string | null; video?: { name?: string; id?: string };
-  storyboard?: { folder_id?: string; png?: string; md?: string }; final?: { folder_id?: string; video?: string; preview?: string };
+  storyboard?: { folder_id?: string; png?: string; md?: string };
+  live?: { stage?: string; items?: { name: string; id: string; at: string }[] }; final?: { folder_id?: string; video?: string; preview?: string };
   prep?: { orientation?: string; duration_s?: number }; history?: { stage: string; state: string }[];
   cut?: { folder_id?: string; decisions?: string; to_omni?: string; from_omni?: string; clips?: number; background_folder?: string; background_frame?: string; frame?: string };
   post?: { folder_id?: string; compare?: string | null };
@@ -350,6 +351,20 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
               {s.state === "running" && <div className="sub"><div className={`bar ${!s.total ? "indet" : ""}`}><i style={{ width: `${s.total ? Math.min(100, (100 * (s.done || 0)) / s.total) : 0}%` }} /></div></div>}
             </div>
           ))}
+        </div>
+      )}
+
+      {!!st.live?.items?.length && (stage === "storyboard" || stage === "final" || stage === "review" || stage === "done") && (
+        <div className="section">
+          <h3>{running ? "🔴 En direct : ce que Claude prépare" : "Le travail de Claude"} <span className="m">({st.live.items.length} image{st.live.items.length > 1 ? "s" : ""}, la plus récente en premier)</span></h3>
+          <div className="live-grid">
+            {[...st.live.items].reverse().map((x) => (
+              <a key={x.id} href={`https://drive.google.com/file/d/${x.id}/view`} target="_blank" rel="noreferrer" className="live-item">
+                <img alt={x.name} src={`https://drive.google.com/thumbnail?id=${x.id}&sz=w400`} loading="lazy" />
+                <span>{x.name.replace(/\.(jpe?g|png)$/i, "").replace(/^(\d\d)(\d\d)-/, "$1:$2 · ").replace(/-/g, " ")}</span>
+              </a>
+            ))}
+          </div>
         </div>
       )}
 

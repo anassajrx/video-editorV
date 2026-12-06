@@ -31,7 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "pylib"))
 from drive import Drive  # noqa: E402
-from status import Status  # noqa: E402
+from status import Status, now_iso  # noqa: E402
 
 PROGRESS_FILE = "/tmp/ve-progress.json"
 OUT = os.path.join(REPO, "platform-out")
@@ -95,6 +95,8 @@ def changed_files():
 
 
 def run_claude(prompt, st, first_step, budget_min):
+    if os.path.isdir(LIVE):  # the user watches the work live on the website
+        prompt += LIVE_NOTE
     """claude -p with stream-json; tool calls -> status message; progress.py -> current step."""
     if os.path.exists(PROGRESS_FILE):
         os.remove(PROGRESS_FILE)
@@ -214,6 +216,56 @@ def _publish_storyboard(d, st, folder, raw):
 
 
 LIMITS = {"cut": 30, "storyboard": 60, "final": 120, "revise": 60}  # minutes per stage (watchdog)
+
+
+LIVE = os.path.join(REPO, "platform-out", "live")
+LIVE_NOTE = """
+
+LIVE VIEW (the user watches your work on the website while you work): every time you render a still of a graphic,
+animation or moment (and the storyboard image), ALSO copy it into `platform-out/live/` as a JPG about 540 px wide
+(e.g. `ffmpeg -y -v error -i in.png -vf scale=540:-2 -q:v 3 platform-out/live/0039-cta-click.jpg`). Name it
+`<mmss>-<short-english-label>.jpg` (time of the moment in the video, no transcript words). After a fix, overwrite it with the
+same name so the user sees the new version. Do it as you go, not all at the end.
+"""
+
+
+def start_live(d, st, folder, stage):
+    """Live view of Claude's work: every still Claude saves in platform-out/live/ (one per animation / moment) is sent to
+    Drive within ~30 s and listed in status.json "live" -> the website shows them while Claude works."""
+    shutil.rmtree(LIVE, ignore_errors=True)
+    os.makedirs(LIVE, exist_ok=True)
+    with st.lock:
+        st.st["live"] = {"stage": stage, "items": []}
+    sent = {}
+
+    def loop():
+        lf = None
+        while True:
+            time.sleep(30)
+            try:
+                for name in sorted(os.listdir(LIVE)):
+                    p = os.path.join(LIVE, name)
+                    if not name.lower().endswith((".png", ".jpg", ".jpeg")) or not os.path.isfile(p):
+                        continue
+                    m = os.path.getmtime(p)
+                    if sent.get(name) == m or time.time() - m < 3:  # unchanged, or still being written
+                        continue
+                    lf = lf or d.folder(f"live-{stage}", folder)
+                    old = d.find(name, lf)
+                    fid = d.upload(p, lf, mime="image/png" if name.lower().endswith(".png") else "image/jpeg")
+                    if old and old != fid:
+                        d.req("PATCH", f"https://www.googleapis.com/drive/v3/files/{old}", params={"supportsAllDrives": "true"},
+                              json={"trashed": True})
+                    sent[name] = m
+                    with st.lock:
+                        items = [x for x in st.st["live"]["items"] if x["name"] != name]
+                        items.append({"name": name, "id": fid, "at": now_iso()})
+                        st.st["live"]["items"] = items[-40:]
+                        st.dirty = True
+            except Exception as e:  # noqa: BLE001
+                print(f"live view: {e}", flush=True)
+
+    threading.Thread(target=loop, daemon=True).start()
 
 
 def kill_all():
@@ -527,6 +579,8 @@ def main():
         st = Status(d, folder, name, STAGES[steps or name], base=b, worker="github")
         st.start_machine_monitor()
         st.start_watchdog(stall_s=15 * 60, stage_max_s=LIMITS[steps or name] * 60, on_kill=kill_all)
+        if name in ("storyboard", "final"):
+            start_live(d, st, folder, steps or name)
         try:
             return fn(d, st, job, slug, folder)
         except BaseException as e:  # noqa: BLE001

@@ -130,3 +130,7 @@ textarea.input { resize: vertical; min-height: 70px; }
 .prompt .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .prompt .row .btn { padding: 4px 12px; }
 .prompt textarea { font-size: 13px; line-height: 1.5; }
+
+.live-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin-top: 8px; }
+.live-item { display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: inherit; font-size: 12px; }
+.live-item img { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 8px; background: rgba(255,255,255,.04); }
