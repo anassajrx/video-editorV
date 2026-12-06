@@ -7,6 +7,7 @@ import { OverlayLayer } from "./components/Overlays";
 import { isFootageFx, isFullScreen, isPurpleOverlay, PurpleCaptions, PurpleOverlayLayer } from "./components/purple";
 import type { EditSpec, Overlay, PurpleOverlay } from "./brand/types";
 import { zones } from "./brand/layout";
+import { plumBackground } from "./brand/theme";
 
 // One template for every video. Each video is just an edit.json (EditSpec).
 // qa=true hides the footage (pure black) so scripts/check_face.py can verify nothing is drawn in the face zone.
@@ -41,13 +42,18 @@ export const EditTemplate: React.FC<{ spec: EditSpec; qa?: boolean }> = ({ spec,
 
       {fx.map(({ o, i }) => layer(o, i))}
       {cards.map(({ o, i }) => layer(o, i))}
+      {(spec.coverRanges ?? []).map((c, i) => (
+        <Sequence key={`cover${i}`} from={f(c.startMs)} durationInFrames={Math.max(1, f(c.endMs) - f(c.startMs))} name={`cover ${i}`}>
+          <AbsoluteFill style={{ background: qa ? "#000" : plumBackground }} />
+        </Sequence>
+      ))}
       {moments.map(({ o, i }) => layer(o, i))}
 
       {purpleStyle ? (
         <PurpleCaptions
           words={spec.captions}
           top={z.captionTop}
-          momentRanges={moments.map(({ o }) => ({ startMs: o.startMs, endMs: o.endMs }))}
+          momentRanges={[...moments.map(({ o }) => ({ startMs: o.startMs, endMs: o.endMs })), ...(spec.coverRanges ?? [])]}
         />
       ) : (
         <KineticCaptions words={spec.captions} top={z.captionTop} />

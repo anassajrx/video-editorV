@@ -38,6 +38,7 @@ subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", video, "-v
 FULL = {"momentBlocks", "momentCounter", "momentSlider", "momentCode", "momentFlow", "endCard", "ctaEndCard", "momentShot", "launch",
         "splitShot"}  # splitShot: the footage itself moves into a side panel, the screen sits next to it
 free = [(o["startMs"] / 1000, o["endMs"] / 1000) for o in spec.get("overlays", []) if o.get("type") in FULL]
+free += [(c["startMs"] / 1000, c["endMs"] / 1000) for c in spec.get("coverRanges", [])]  # solid cover: no face on screen
 
 bad = []
 for f in sorted(x for x in os.listdir(tmp) if x.endswith(".png")):

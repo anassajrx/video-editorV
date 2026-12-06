@@ -183,6 +183,8 @@ def stage_storyboard(d, st, job, slug, folder):
     if post and anim:
         prompt += ANIM_NOTE.replace("{RANGES}", ", ".join(f"{a:.2f}-{b:.2f} s" for a, b in anim))
     run_claude(prompt, st, "captions" if post else "retakes", budget_min=90)
+    if ensure_cover(slug, anim):
+        st.log("call-to-action parts: solid full-screen cover added (the old look is never seen)")
     need = [os.path.join(OUT, "storyboard.png"), os.path.join(OUT, "storyboard.md")]
     missing = [p for p in need if not os.path.exists(p)]
     if missing:
@@ -226,11 +228,28 @@ ANIM_NOTE = """
 
 MANDATORY, calls to action: these parts of edit.mp4 (seconds, edit.mp4 timeline) are a call to action ("دخل الرابط",
 click the link, the button...): {RANGES}. Omni Flash could not change them, so the footage there still shows the
-user's OLD look. Cover EACH range ENTIRELY with ONE full-screen overlay (FULL_SCREEN_TYPES in src/brand/types.ts, e.g.
-a `momentShot` with a `cursor` that clicks a link/button, or a `momentFlow`), starting at the range start (or up to 0.1 s
-before) and ending exactly at the range end, so the video goes straight back to the user on the next word. The voice and
+user's OLD look. Cover EACH range ENTIRELY: put it in edit.json `coverRanges` ({startMs, endMs}, exactly these times: a solid
+full-screen cover with no fade) AND put ONE full-screen overlay on top for exactly the same times (FULL_SCREEN_TYPES in
+src/brand/types.ts, e.g. a `momentShot` with a `cursor` that clicks a link/button, with `"instant": true` so it does not
+fade in), so the video goes straight back to the user on the next word. The storyboard still for this scene must be
+taken INSIDE the range (it is short): never show the old look. The voice and
 the captions keep playing over it. Show it in the storyboard as its own scene.
 """
+
+
+def ensure_cover(slug, anim):
+    """The call-to-action parts (kept out of Omni, OLD look) must never be seen: write them as coverRanges in edit.json
+    (solid full-screen cover, no fade; a full-screen moment plays on top). Returns True if edit.json changed."""
+    p = os.path.join(REPO, "src", "videos", slug, "edit.json")
+    if not anim or not os.path.exists(p):
+        return False
+    spec = json.load(open(p, encoding="utf8"))
+    want = [{"startMs": int(round(a * 1000)), "endMs": int(round(b * 1000))} for a, b in anim]
+    if spec.get("coverRanges") == want:
+        return False
+    spec["coverRanges"] = want
+    json.dump(spec, open(p, "w", encoding="utf8"), ensure_ascii=False, indent=1)
+    return True
 
 
 def stage_recut(d, st, job, slug, folder):
@@ -409,6 +428,8 @@ def stage_final(d, st, job, slug, folder):
     prompt = open(os.path.join(HERE, "prompts", "final.md"), encoding="utf8").read() \
         .replace("{SLUG}", slug).replace("{NOTES}", notes)
     run_claude(prompt, st, "notes", budget_min=90)
+    if ensure_cover(slug, (st.st.get("cut") or {}).get("anim") or []):
+        st.log("call-to-action parts: solid full-screen cover added (the old look is never seen)")
     del names
 
     # render with real frame progress (render-chunks prints "PROGRESS done/total frames")

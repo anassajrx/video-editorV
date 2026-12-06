@@ -169,6 +169,9 @@ export type EditSpec = {
   /** split-screen ranges: the footage becomes a panel on the left, a splitShot overlay fills the right */
   split?: { startMs: number; endMs: number }[];
   monoRanges?: { startMs: number; endMs: number }[]; // black & white "doubt" moments
+  /** Solid full-screen cover (plum), no fade: the footage there is never seen (call-to-action parts kept out of Omni
+   *  Flash still show the OLD look). A full-screen moment plays on top. Written by the platform from cut.anim. */
+  coverRanges?: { startMs: number; endMs: number }[];
   captions: StyledWord[];
   captionY?: number; // 0..1 TOP of the caption block; clamped below faceZone.bottom
   /** Protected face area (0..1 of frame height). Written by scripts/face_zone.py. NOTHING may be drawn inside or above it. */
