@@ -76,12 +76,13 @@ if args.mode == "join":
             raise SystemExit(f"{c['name']} is missing in from_omni/: without it your OLD look would show in the video. "
                              f"Put its Omni Flash version in from_omni with the same name ({c['name']}.mp4), then Retry.")
         dst = os.path.join(W, c["name"] + ".mp4")
-        n = c["frames"]  # a clip padded with black up to 3 s for Omni: only its first n frames are kept (black end removed)
-        if c.get("padFrames") and got:
-            log(f"{c['name']}: black end added for Omni removed ({c['padFrames']} frames)")
+        n = c["frames"]  # a clip lengthened to 3 s for Omni: only its own n frames are kept (the extra footage is removed)
+        pb = int(c.get("padBefore") or 0) if got else 0
+        if got and (pb or c.get("padAfter") or c.get("padFrames")):
+            log(f"{c['name']}: the extra footage added for Omni's 3 s minimum is removed")
         # conform: fill the original frame (no black bars), 30 fps, exactly n frames (hold the last frame if short)
         vf = (f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},fps={fps},"
-              f"tpad=stop_mode=clone:stop_duration=2,format=yuv420p")
+              + (f"trim=start_frame={pb},setpts=PTS-STARTPTS," if pb else "") + f"tpad=stop_mode=clone:stop_duration=2,format=yuv420p")
         sh(["ffmpeg", "-v", "error", "-y", "-i", src, "-an", "-vf", vf, "-frames:v", str(n), "-c:v", "libx264", "-preset", "veryfast",
             "-crf", "15", dst])
         got_n = frames_of(dst)

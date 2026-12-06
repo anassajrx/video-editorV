@@ -155,6 +155,9 @@ if args.omni:
         bounds.append((t, t + (b - a)))
         t += b - a
     total = t
+    OW, OH = (int(x) for x in sh(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                                   "-of", "csv=p=0:s=x", OUT]).stdout.strip().split("x")[:2])
+    SRC_DUR = float(sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", IN]).stdout)
     pcm = sh(["ffmpeg", "-v", "error", "-i", OUT, "-f", "f32le", "-ar", str(SR), "-ac", "1", "-"], text=False).stdout
     A = np.frombuffer(pcm, dtype=np.float32)
     db = lambda s, e: 20 * np.log10(np.sqrt((A[int(s * SR):int(e * SR)] ** 2).mean()) + 1e-9)  # noqa: E731
@@ -227,16 +230,43 @@ if args.omni:
         else:
             k_keep += 1
             name, dst = f"anim_{k_keep:02d}", os.path.join(kdir, f"anim_{k_keep:02d}.mp4")
-        # Omni Flash takes 3 s minimum: a shorter clip gets black frames + silence AT THE END up to 3.0 s; the join
-        # (colab_finish) keeps only the first `frames` frames of the Omni result, so the black part is removed again
+        # Omni Flash takes 3 s minimum. A shorter clip is lengthened with the REAL footage the camera filmed right after it
+        # (same take, same light, same pose: Omni sees one continuous shot), or right before it when the recording ends
+        # there. The join (colab_finish) removes that extra part again (padAfter / padBefore frames).
         pad = max(0, 3 * FPS - frames) if om else 0
-        ext = (["-vf", f"tpad=stop_mode=add:stop_duration={pad / FPS + 1:.3f}:color=black", "-af", f"apad,atrim=0:{(frames + pad) / FPS:.4f}"] if pad else [])
-        sh(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.4f}", "-t", f"{b - a:.4f}", "-i", OUT] + ext + ["-frames:v", str(frames + pad),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-            "-movflags", "+faststart", dst])
-        plan.append({"name": name, "startS": round(a, 4), "endS": round(b, 4), "frames": frames, "omni": om, "padFrames": pad})
+        side, src_t = None, None
         if pad:
-            log(f"{name} is {b - a:.1f}s: black end added up to 3.0 s for Omni Flash (removed again at the join)")
+            k = next(i for i, (oa, ob) in enumerate(bounds) if b <= ob + 1e-6)
+            after = segs[k][0] + (b - bounds[k][0])  # source time where the clip ends
+            k0 = next(i for i, (oa, ob) in enumerate(bounds) if a < ob - 1e-6)
+            before = segs[k0][0] + (a - bounds[k0][0])  # source time where the clip starts
+            if after + pad / FPS <= SRC_DUR - 0.05:
+                side, src_t = "after", after
+            elif before - pad / FPS >= 0:
+                side, src_t = "before", before - pad / FPS
+        if side:
+            fa_ = f"fps={FPS},format=yuv420p,setpts=PTS-STARTPTS"
+            aa_ = "aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS"
+            # the extra part keeps its picture; its sound fades away from the clip (it is never heard: replaced at the join)
+            pf = (f"afade=t=out:st=0:d=0.3" if side == "after" else f"afade=t=in:st={max(0, pad / FPS - 0.3):.3f}:d=0.3,volume=0:enable='lt(t,{max(0, pad / FPS - 0.3):.3f})'")
+            fc = (f"[0:v]{fa_},setsar=1,trim=end_frame={frames},setpts=PTS-STARTPTS[v0];[1:v]{fa_},scale={OW}:{OH},setsar=1,trim=end_frame={pad},setpts=PTS-STARTPTS[v1];"
+                  f"[0:a]{aa_},atrim=0:{frames / FPS:.4f},asetpts=PTS-STARTPTS[a0];[1:a]{aa_},atrim=0:{pad / FPS:.4f},asetpts=PTS-STARTPTS,{pf}[a1];")
+            fc += "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]" if side == "after" else "[v1][a1][v0][a0]concat=n=2:v=1:a=1[v][a]"
+            sh(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.4f}", "-t", f"{b - a + 0.5:.4f}", "-i", OUT,
+                "-ss", f"{src_t:.4f}", "-t", f"{pad / FPS + 0.5:.4f}", "-i", IN, "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
+                "-frames:v", str(frames + pad), "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dst])
+            log(f"{name} is {b - a:.1f}s: lengthened to 3.0 s for Omni Flash with your real footage from just {side} it "
+                f"(that part is removed again at the join)")
+        else:
+            if pad:  # no footage on either side (very short recording): hold the last picture, silent
+                log(f"{name} is {b - a:.1f}s: lengthened to 3.0 s by holding its last picture (removed again at the join)")
+            ext = (["-vf", f"tpad=stop_mode=clone:stop_duration={pad / FPS + 1:.3f}", "-af", f"apad,atrim=0:{(frames + pad) / FPS:.4f}"] if pad else [])
+            sh(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.4f}", "-t", f"{b - a:.4f}", "-i", OUT] + ext + ["-frames:v", str(frames + pad),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart", dst])
+        plan.append({"name": name, "startS": round(a, 4), "endS": round(b, 4), "frames": frames, "omni": om,
+                     "padAfter": pad if side != "before" else 0, "padBefore": pad if side == "before" else 0})
     if k_keep:
         log(f"{k_keep} call-to-action part(s) kept out of Omni (omni/keep/): a full-screen animation covers them")
     info = json.loads(sh(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-select_streams", "v:0", "-of", "json", OUT]).stdout)

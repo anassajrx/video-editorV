@@ -370,9 +370,10 @@ caption lines, anything skipped. Tell the user the paths. Commit the edit (never
 - 2026-12-06 (first platform final): 2-3 graphics in a 44 s video was far too few ("more animation, creative, so people
   watch to the end"). Default density: at least one graphic / moment every ~6 s, varied, never the same type twice in
   a row, open loops in the hook, a chapter chip at each part, a strong CTA moment. The platform counts them.
-- 2026-12-06 (Omni Flash minimum): a clip for Omni shorter than 3 s gets black frames + silence at its END up to
-  exactly 3.0 s (colab_cut, `padFrames` in omni_plan.json); the join keeps only the clip's real frames, so the black
-  part never reaches the video. Never merge or stretch the speech to reach 3 s.
+- 2026-12-06 (Omni Flash minimum): a clip for Omni shorter than 3 s is lengthened to exactly 3.0 s with the user's
+  REAL footage filmed right after it (or right before it at the end of the recording): one continuous shot for Omni.
+  A black end was rejected by the user (Omni redraws the whole 3 s differently, no continuity). `padAfter` /
+  `padBefore` in omni_plan.json; the join removes those frames. Never merge or stretch the speech to reach 3 s.
 - 2026-12-06 ("البلايص قلال" -> "البلايص ق", BOTH videos): the real cause was the glue, not the word edges. Pieces
   encoded one by one and joined with the concat demuxer lost a frame here and there (3 over 15 pieces); the Omni clips
   are cut by frame count, so the last clip ended 0.1 s early, inside the last word, and the voice drifted vs the lips.
