@@ -362,7 +362,9 @@ caption lines, anything skipped. Tell the user the paths. Commit the edit (never
   covers each one ENTIRELY with ONE full-screen animation (momentShot with a cursor click, momentFlow...), then goes
   straight back to the user on the next word. Also: never cut exactly on Whisper's word edges (soft endings like
   "...ité" / "...ي" were cut mid-word at retake cuts): colab_cut.py moves EVERY kept piece's end until its sound really
-  fades (≤0.35 s, ≤0.6 s for the last word) and its start back ≤0.12 s if a word is already sounding.
+  fades (≤0.5 s, ≤0.9 s for the last word) and its start back ≤0.12 s if a word is already sounding. A word ends only
+  after 0.2 s of REAL quiet: stop consonants (ق ك ت ب) have 50-150 ms of silence inside the word ("البلايص قلال" was
+  cut to "قا" on a 60 ms closure, and Whisper's word end was 0.25 s early).
   The user's rule: the OLD look (before Omni / background change) is NEVER shown: call-to-action parts get a solid
   `coverRanges` cover (no fade) under their animation, and the Omni join stops if a clip is missing in from_omni.
 - 2026-12-06 (first platform final): 2-3 graphics in a 44 s video was far too few ("more animation, creative, so people

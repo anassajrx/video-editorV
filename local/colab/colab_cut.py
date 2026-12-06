@@ -61,7 +61,8 @@ snap = lambda t: round(t * FPS) / FPS  # noqa: E731
 segs = [(snap(a), snap(b)) for a, b in cut if snap(b) - snap(a) >= 1 / FPS]
 # word edges: Whisper ends words early on soft endings ("...ité", "...ي") and sometimes starts them late, so a cut can
 # land while the word still sounds ("cut in the middle of the word"). Every kept piece keeps its sound until it really
-# fades (end: up to 0.35 s more, 0.6 s for the video's last word; start: up to 0.12 s earlier), never into the next piece.
+# fades (end: up to 0.5 s more, 0.9 s for the video's last word, after 0.2 s of real quiet; start: up to 0.12 s
+# earlier), never into the next piece.
 pcm = sh(["ffmpeg", "-v", "error", "-i", os.path.join(RES, "in.mp4"), "-vn", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-"], text=False).stdout
 AIN = np.frombuffer(pcm, dtype=np.float32)
 WIN = int(0.02 * SR)
@@ -74,26 +75,32 @@ def level(a, b):
     return 20 * np.log10(np.sqrt((x ** 2).mean()) + 1e-9) if len(x) else -120.0
 
 
+QUIET_S = 0.20  # a word has ended only after 0.2 s of quiet: stop consonants (ق ك ت ب...) have 50-150 ms of silence
+#                INSIDE the word ("البلايص قلال" was cut to "قا" on 60 ms of closure)
+
+
 def fade_end(a, b, limit):
-    """first moment after b where the sound stays 22 dB under the piece's speech level for 60 ms"""
-    thr = level(max(a, b - 1.0), b) - 22
+    """first moment after b where the sound stays 25 dB under the piece's speech level for QUIET_S"""
+    thr = level(max(a, b - 1.0), b) - 25
+    need = round(QUIET_S / 0.02)
     t, quiet = b, 0
     while t < b + limit:
         quiet = quiet + 1 if rms_at(t) < thr else 0
         t += 0.02
-        if quiet >= 3:
-            return t - 0.06
+        if quiet >= need:
+            return t - QUIET_S
     return b + limit
 
 
 def fade_start(a, b, limit):
-    thr = level(a, min(b, a + 1.0)) - 22
+    thr = level(a, min(b, a + 1.0)) - 25
+    need = round(0.12 / 0.02)
     t, quiet = a, 0
     while t > a - limit:
         quiet = quiet + 1 if rms_at(t - 0.02) < thr else 0
         t -= 0.02
-        if quiet >= 3:
-            return t + 0.06
+        if quiet >= need:
+            return t + 0.12
     return a - limit
 
 
@@ -102,7 +109,7 @@ for i, (a, b) in enumerate(segs):
     nxt = segs[i + 1][0] if i + 1 < len(segs) else len(AIN) / SR
     prv = fixed[-1][1] if fixed else 0.0
     last = i == len(segs) - 1
-    e = fade_end(a, b, 0.6 if last else 0.35)
+    e = fade_end(a, b, 0.9 if last else 0.5)
     nb = snap(min(nxt - 1 / FPS if not last else nxt, e + 0.06)) if e > b + 0.01 else b
     st0 = fade_start(a, b, 0.12)
     na = snap(max(prv, st0 - 0.02)) if st0 < a - 0.01 else a
