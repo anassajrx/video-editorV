@@ -370,6 +370,9 @@ caption lines, anything skipped. Tell the user the paths. Commit the edit (never
 - 2026-12-06 (first platform final): 2-3 graphics in a 44 s video was far too few ("more animation, creative, so people
   watch to the end"). Default density: at least one graphic / moment every ~6 s, varied, never the same type twice in
   a row, open loops in the hook, a chapter chip at each part, a strong CTA moment. The platform counts them.
+- 2026-12-06 (Omni Flash minimum): a clip for Omni shorter than 3 s gets black frames + silence at its END up to
+  exactly 3.0 s (colab_cut, `padFrames` in omni_plan.json); the join keeps only the clip's real frames, so the black
+  part never reaches the video. Never merge or stretch the speech to reach 3 s.
 - 2026-11-18 (round 2): The VERY FIRST frame shows the user (never open on a screen). To show a screen at the start,
   use a split screen: `split` ranges in edit.json move the footage into a left panel (Footage SPLIT) and a `splitShot`
   overlay fills the right. Push-ins: `pushOrigin: "50% 0%"` when the head is near the top (bottom-origin push-ins

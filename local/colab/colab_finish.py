@@ -76,7 +76,9 @@ if args.mode == "join":
             raise SystemExit(f"{c['name']} is missing in from_omni/: without it your OLD look would show in the video. "
                              f"Put its Omni Flash version in from_omni with the same name ({c['name']}.mp4), then Retry.")
         dst = os.path.join(W, c["name"] + ".mp4")
-        n = c["frames"]
+        n = c["frames"]  # a clip padded with black up to 3 s for Omni: only its first n frames are kept (black end removed)
+        if c.get("padFrames") and got:
+            log(f"{c['name']}: black end added for Omni removed ({c['padFrames']} frames)")
         # conform: fill the original frame (no black bars), 30 fps, exactly n frames (hold the last frame if short)
         vf = (f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},fps={fps},"
               f"tpad=stop_mode=clone:stop_duration=2,format=yuv420p")
