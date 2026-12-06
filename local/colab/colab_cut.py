@@ -59,27 +59,58 @@ if isinstance(cut, dict):
     cut = cut["segments"]
 snap = lambda t: round(t * FPS) / FPS  # noqa: E731
 segs = [(snap(a), snap(b)) for a, b in cut if snap(b) - snap(a) >= 1 / FPS]
-# the video's last word: Whisper ends words early on soft endings ("...ité"); keep the sound until it really fades
-if segs:
-    a, b = segs[-1]
-    pcm = sh(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, b - 1.0):.3f}", "-i", os.path.join(RES, "in.mp4"), "-t", "1.7", "-vn",
-              "-f", "f32le", "-ar", str(SR), "-ac", "1", "-"], text=False).stdout
-    X = np.frombuffer(pcm, dtype=np.float32)
-    off = b - max(0.0, b - 1.0)
-    win = int(0.02 * SR)
-    rms = lambda x: 20 * np.log10(np.sqrt((x ** 2).mean()) + 1e-9)  # noqa: E731
-    if len(X) > int((off + 0.1) * SR):
-        thr = rms(X[:int(off * SR)]) - 22  # 22 dB under the speech level of the last second
-        quiet, t = 0, off
-        while t < off + 0.6 and int((t + 0.02) * SR) <= len(X):
-            quiet = quiet + 1 if rms(X[int(t * SR):int(t * SR) + win]) < thr else 0
-            t += 0.02
-            if quiet >= 3:
-                break
-        new_b = snap(b + max(0.0, t - off - 0.04) + 0.06)
-        if new_b > b:
-            log(f"last word: kept {new_b - b:.2f}s more so it is not cut while it still sounds")
-            segs[-1] = (a, new_b)
+# word edges: Whisper ends words early on soft endings ("...ité", "...ي") and sometimes starts them late, so a cut can
+# land while the word still sounds ("cut in the middle of the word"). Every kept piece keeps its sound until it really
+# fades (end: up to 0.35 s more, 0.6 s for the video's last word; start: up to 0.12 s earlier), never into the next piece.
+pcm = sh(["ffmpeg", "-v", "error", "-i", os.path.join(RES, "in.mp4"), "-vn", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-"], text=False).stdout
+AIN = np.frombuffer(pcm, dtype=np.float32)
+WIN = int(0.02 * SR)
+rms_at = lambda t: 20 * np.log10(np.sqrt((AIN[max(0, int(t * SR)):max(0, int(t * SR)) + WIN] ** 2).mean()) + 1e-9) \
+    if 0 <= int(t * SR) < len(AIN) - WIN else -120.0  # noqa: E731
+
+
+def level(a, b):
+    x = AIN[int(max(0, a) * SR):int(b * SR)]
+    return 20 * np.log10(np.sqrt((x ** 2).mean()) + 1e-9) if len(x) else -120.0
+
+
+def fade_end(a, b, limit):
+    """first moment after b where the sound stays 22 dB under the piece's speech level for 60 ms"""
+    thr = level(max(a, b - 1.0), b) - 22
+    t, quiet = b, 0
+    while t < b + limit:
+        quiet = quiet + 1 if rms_at(t) < thr else 0
+        t += 0.02
+        if quiet >= 3:
+            return t - 0.06
+    return b + limit
+
+
+def fade_start(a, b, limit):
+    thr = level(a, min(b, a + 1.0)) - 22
+    t, quiet = a, 0
+    while t > a - limit:
+        quiet = quiet + 1 if rms_at(t - 0.02) < thr else 0
+        t -= 0.02
+        if quiet >= 3:
+            return t + 0.06
+    return a - limit
+
+
+moved_e, moved_s, fixed = 0, 0, []
+for i, (a, b) in enumerate(segs):
+    nxt = segs[i + 1][0] if i + 1 < len(segs) else len(AIN) / SR
+    prv = fixed[-1][1] if fixed else 0.0
+    last = i == len(segs) - 1
+    e = fade_end(a, b, 0.6 if last else 0.35)
+    nb = snap(min(nxt - 1 / FPS if not last else nxt, e + 0.06)) if e > b + 0.01 else b
+    st0 = fade_start(a, b, 0.12)
+    na = snap(max(prv, st0 - 0.02)) if st0 < a - 0.01 else a
+    moved_e += nb > b
+    moved_s += na < a
+    fixed.append((min(na, a), max(nb, b)))
+segs = fixed
+log(f"word edges: {moved_e} piece end(s) and {moved_s} start(s) moved so no word is cut while it still sounds")
 log(f"final cut: {len(segs)} segments, {sum(b - a for a, b in segs):.1f}s")
 
 # ---- render the kept segments (same as render-segments.mjs: frame-snapped, 8 ms fades), no grade ----
