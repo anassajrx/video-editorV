@@ -363,6 +363,8 @@ caption lines, anything skipped. Tell the user the paths. Commit the edit (never
   straight back to the user on the next word. Also: never cut exactly on Whisper's word edges (soft endings like
   "...ité" / "...ي" were cut mid-word at retake cuts): colab_cut.py moves EVERY kept piece's end until its sound really
   fades (≤0.35 s, ≤0.6 s for the last word) and its start back ≤0.12 s if a word is already sounding.
+  The user's rule: the OLD look (before Omni / background change) is NEVER shown: call-to-action parts get a solid
+  `coverRanges` cover (no fade) under their animation, and the Omni join stops if a clip is missing in from_omni.
 - 2026-11-18 (round 2): The VERY FIRST frame shows the user (never open on a screen). To show a screen at the start,
   use a split screen: `split` ranges in edit.json move the footage into a left panel (Footage SPLIT) and a `splitShot`
   overlay fills the right. Push-ins: `pushOrigin: "50% 0%"` when the head is near the top (bottom-origin push-ins

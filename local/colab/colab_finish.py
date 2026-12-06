@@ -72,7 +72,9 @@ if args.mode == "join":
             src = got[0] if got else os.path.join(orig_dir, c["name"] + ".mp4")
             used += bool(got)
         if got == []:
-            log(f"!! {c['name']}: no Omni version in from_omni/, using the original clip")
+            # the user's rule: the OLD look is never shown (only call-to-action parts, under a solid cover, keep it)
+            raise SystemExit(f"{c['name']} is missing in from_omni/: without it your OLD look would show in the video. "
+                             f"Put its Omni Flash version in from_omni with the same name ({c['name']}.mp4), then Retry.")
         dst = os.path.join(W, c["name"] + ".mp4")
         n = c["frames"]
         # conform: fill the original frame (no black bars), 30 fps, exactly n frames (hold the last frame if short)
