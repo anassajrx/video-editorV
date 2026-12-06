@@ -55,7 +55,7 @@ jobs:
               print("frame added")
           if cfg.get("levels"):  # sound levels (dB, 20 ms) of the SOURCE around given times: why a word end was cut (numbers only)
               import subprocess, numpy as np
-              d.download(d.find("in.mp4", d.find("prep", folder)), "/tmp/in.mp4")
+              d.download(cfg.get("levels_file") or d.find("in.mp4", d.find("prep", folder)), "/tmp/in.mp4")
               print(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "csv=p=0", "/tmp/in.mp4"], capture_output=True, text=True).stdout)
               pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", "/tmp/in.mp4", "-vn", "-f", "f32le", "-ar", "16000", "-ac", "1", "-"], capture_output=True).stdout
               x = np.frombuffer(pcm, dtype=np.float32); print("audio s:", len(x) / 16000)
