@@ -16,6 +16,16 @@ The user's notes:
 {NOTES}
 """
 
+ANIMATION (the user's standing request, every video): MANY creative animations that keep people watching to the end,
+never 2-3 graphics in a whole video. At least one graphic / moment every ~6 s (the platform counts them and sends you
+back if there are fewer), varied (never the same type twice in a row), each one tied to what is said at that moment:
+- open loops: the hook teases the payoff ("بقا معايا حتى اللخر"-style chip / progress card) so people wait for it;
+- full-screen moments (momentShot with cursor, clicks, highlights, chips, scan; momentFlow; momentCounter; momentCode;
+  momentBlocks; momentSlider) for every tool, number, step or comparison;
+- under-chin cards (comment, pinnedReply, gapBars, chapterChip, fileStack, progressCard, creditRows) between them;
+- B&W beats on doubts, push-ins on key words, a chapter chip at every new part, a strong CTA moment at the end;
+- layered motion (staggered reveals, eased camera moves, glow sweeps): modern and premium, never basic or static.
+
 1. `progress.py notes` — Apply every note exactly (captions wording, graphics, animations, timing, music...). If a note
    asks for a re-cut or a retake change, do it from in.mp4 like the storyboard stage did (build_cut → render-segments →
    loudness → grade), then re-run align_captions.py. Keep edit.json `coverRanges` as they are. `npx tsc --noEmit`;

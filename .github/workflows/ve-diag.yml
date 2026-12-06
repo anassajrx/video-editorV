@@ -58,7 +58,7 @@ jobs:
                        ("qa", "Claude: checks (face rule, stills)"), ("render", "Render the video"), ("master", "Final loudness + preview"),
                        ("upload", "Save to Drive")]
               from status import now_iso
-              st.update({"stage": "final", "state": "done", "percent": 100.0, "eta_s": None, "stage_eta_s": None, "current": None,
+              st.update({"stage": "done", "state": "done", "percent": 100.0, "eta_s": None, "stage_eta_s": None, "current": None,
                          "message": "Final video ready", "worker": "github", "error": None, "next_stage": None, "machine": None,
                          "heartbeat": now_iso(),
                          "steps": [{"id": i, "label": lb, "weight": 1, "state": "done", "done": None, "total": None, "unit": "",

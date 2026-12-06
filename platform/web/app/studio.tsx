@@ -474,6 +474,17 @@ function Detail({ id, st, err }: { id: string; st: Status | null; err: string })
             <a href={`https://drive.google.com/file/d/${st.final.video}/view`} target="_blank" rel="noreferrer">Ouvrir dans Drive</a>
             {st.final.folder_id && <a href={`https://drive.google.com/drive/folders/${st.final.folder_id}`} target="_blank" rel="noreferrer">Dossier (SRT, rapport)</a>}
           </div>
+          {stage === "done" && st.state === "done" && (
+            <div style={{ marginTop: 14 }}>
+              <label className="label">Modifier cette vidéo (Claude repart de la version finale)</label>
+              <textarea className="input" rows={5} value={notes} onChange={(e) => setNotes(e.target.value)}
+                placeholder="ex. beaucoup plus d'animations, plus créatives ; la caption à 0:12… ; musique plus énergique…" />
+              <div className="row" style={{ marginTop: 10 }}>
+                <button className="btn" disabled={busy || !notes.trim()} onClick={() => act({ action: "review", notes }, "Envoyé : Claude refait la vidéo finale avec tes notes")}>Refaire la vidéo finale avec mes notes</button>
+                <button className="btn ghost" disabled={busy || !notes.trim()} onClick={() => act({ action: "revise", notes }, "Envoyé : Claude applique tes notes et refait un storyboard")}>Voir un storyboard d&apos;abord</button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

@@ -191,6 +191,7 @@ def stage_storyboard(d, st, job, slug, folder):
     if post and anim:
         prompt += ANIM_NOTE.replace("{RANGES}", ", ".join(f"{a:.2f}-{b:.2f} s" for a, b in anim))
     run_claude(prompt, st, "captions" if post else "retakes", budget_min=90)
+    more_animations(st, slug, "storyboard")
     if ensure_cover(slug, anim):
         st.log("call-to-action parts: solid full-screen cover added (the old look is never seen)")
     _publish_storyboard(d, st, folder, raw)
@@ -300,6 +301,62 @@ the captions keep playing over it. Show it in the storyboard as its own scene.
 """
 
 
+def restore_state(d, folder, sb):
+    """Extract the storyboard state, then the final's state on top when it is newer (changes asked after the final
+    start from the FINAL version, not from the storyboard)."""
+    with tarfile.open(os.path.join(OUT, "state.tar.gz")) as t:
+        t.extractall(REPO, filter="data")
+    fin = d.find("final", folder, folder=True)
+    fs = fin and d.find("final-state.tar.gz", fin)
+    if not fs:
+        return False
+    mt = lambda fid: d.req("GET", f"https://www.googleapis.com/drive/v3/files/{fid}",  # noqa: E731
+                           params={"fields": "modifiedTime", "supportsAllDrives": "true"}).json()["modifiedTime"]
+    if mt(fs) <= mt(d.find("state.tar.gz", sb)):
+        return False
+    p = os.path.join(OUT, "final-state.tar.gz")
+    d.download(fs, p)
+    with tarfile.open(p) as t:
+        t.extractall(REPO, filter="data")
+    return True
+
+
+MIN_EVERY_S = 6.0  # the user wants MANY animations: at least one graphic / moment every ~6 s
+
+
+def animation_gap(slug):
+    """(number of graphics, number wanted) from edit.json; graphics = overlays (cards, moments, chips...)."""
+    p = os.path.join(REPO, "src", "videos", slug, "edit.json")
+    if not os.path.exists(p):
+        return 0, 0
+    spec = json.load(open(p, encoding="utf8"))
+    n = len([o for o in spec.get("overlays", []) if o.get("type") != "clip"])
+    return n, int(spec.get("durationMs", 0) / 1000 / MIN_EVERY_S)
+
+
+def more_animations(st, slug, step):
+    """Platform check: too few animations -> Claude adds more (one round)."""
+    n, want = animation_gap(slug)
+    st.log(f"animations: {n} graphics/moments (wanted >= {want})")
+    if n >= want:
+        return
+    run_claude(MORE_ANIM.replace("{SLUG}", slug).replace("{N}", str(n)).replace("{WANT}", str(want)), st, step, budget_min=40)
+    st.log(f"animations after the extra round: {animation_gap(slug)[0]}")
+
+
+MORE_ANIM = """You are running UNATTENDED on a GitHub Actions runner (job `{SLUG}`; same rules as before: no Drive tools, never
+print transcript text, do not edit platform/, .github/, .claude/). The platform counted only {N} graphics/moments in
+src/videos/{SLUG}/edit.json; the user wants AT LEAST {WANT} (one every ~6 s), creative and varied, in the Purple Room
+style (skill §6, §8, §11). Add them where they help the story most (every key word, number, tool, step, contrast, the
+hook, the CTA): mix full-screen moments (momentShot with cursor/highlights/chips, momentFlow, momentCounter, momentCode,
+momentBlocks, momentSlider) and under-chin cards (comment, pinnedReply, gapBars, chapterChip, fileStack, progressCard,
+creditRows), plus B&W beats and push-ins on emphasis. Never the same type twice in a row. Keep edit.json `coverRanges`.
+If edit.json already has sound effects (`sfx`), give the new graphics their soft SFX too (skill §8).
+Then `npx tsc --noEmit`, `python3 scripts/check_face.py {SLUG}` must PASS, and LOOK at a still of each new graphic.
+If `platform-out/storyboard.png` exists, make it again (same rules: one panel per scene) and add the new graphics to the
+scene list in `platform-out/storyboard.md`. Finish with a 2-line summary."""
+
+
 def stage_revise(d, st, job, slug, folder):
     """The user's notes ("Envoyer mes modifications"): Claude applies them on the reviewed edit and makes a NEW storyboard
     (no final render). The final stage then starts from this revised state."""
@@ -312,8 +369,8 @@ def stage_revise(d, st, job, slug, folder):
     for f in ("edit.mp4", "segments.json", "removals.json"):
         if os.path.exists(os.path.join(OUT, f)):
             shutil.move(os.path.join(OUT, f), os.path.join(raw, f))
-    with tarfile.open(os.path.join(OUT, "state.tar.gz")) as t:
-        t.extractall(REPO, filter="data")
+    if restore_state(d, folder, sb):
+        st.log("starting from the FINAL version (changes asked after the final)")
     st.finish_step("fetch")
     rid = d.find("revise.json", folder)
     notes = (json.loads(d.read_text(rid)).get("notes", "") if rid else "").strip()
@@ -323,6 +380,7 @@ def stage_revise(d, st, job, slug, folder):
     png = os.path.join(OUT, "storyboard.png")
     before = open(png, "rb").read() if os.path.exists(png) else b""
     run_claude(prompt, st, "notes", budget_min=60)
+    more_animations(st, slug, "storyboard")
     if ensure_cover(slug, (st.st.get("cut") or {}).get("anim") or []):
         st.log("call-to-action parts: solid full-screen cover added (the old look is never seen)")
     if not os.path.exists(png) or open(png, "rb").read() == before:
@@ -512,8 +570,8 @@ def stage_final(d, st, job, slug, folder):
     for f in ("edit.mp4", "segments.json", "removals.json"):
         if os.path.exists(os.path.join(OUT, f)):
             shutil.move(os.path.join(OUT, f), os.path.join(raw, f))
-    with tarfile.open(os.path.join(OUT, "state.tar.gz")) as t:
-        t.extractall(REPO, filter="data")
+    if restore_state(d, folder, sb):
+        st.log("starting from the FINAL version (changes asked after the final)")
     st.finish_step("fetch")
     rid = d.find("review.json", folder)
     review = json.loads(d.read_text(rid)) if rid else {"accepted": True, "notes": ""}
@@ -521,6 +579,7 @@ def stage_final(d, st, job, slug, folder):
     prompt = open(os.path.join(HERE, "prompts", "final.md"), encoding="utf8").read() \
         .replace("{SLUG}", slug).replace("{NOTES}", notes)
     run_claude(prompt, st, "notes", budget_min=90)
+    more_animations(st, slug, "qa")
     if ensure_cover(slug, (st.st.get("cut") or {}).get("anim") or []):
         st.log("call-to-action parts: solid full-screen cover added (the old look is never seen)")
     del names
@@ -557,7 +616,11 @@ def stage_final(d, st, job, slug, folder):
         "-c:v", "libx264", "-preset", "veryfast", "-b:v", "1500k", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", prev])
     st.finish_step("master")
     fin = d.folder("final", folder)
-    files = [final, prev] + glob.glob(os.path.join(REPO, "src", "videos", slug, "*.srt")) + \
+    ftar = os.path.join(OUT, "final-state.tar.gz")  # changes asked after the final start from this version
+    with tarfile.open(ftar, "w:gz") as t:
+        for p in changed_files():
+            t.add(os.path.join(REPO, p), arcname=p)
+    files = [final, prev, ftar] + glob.glob(os.path.join(REPO, "src", "videos", slug, "*.srt")) + \
         [p for p in (os.path.join(OUT, "report.md"),) if os.path.exists(p)]
     upload_files(d, files, fin, st, "upload")
     st.st["final"] = {"folder_id": fin, "video": d.find(f"{slug}.mp4", fin), "preview": d.find(os.path.basename(prev), fin)}
