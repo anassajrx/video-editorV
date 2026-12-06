@@ -218,6 +218,7 @@ def _publish_storyboard(d, st, folder, raw):
     st.done(state="waiting", message="Storyboard ready: Accept or write your notes")
     st.st["stage"] = "review"
     st.flush(force=True)
+    st.verify()  # the new stage must really be on Drive before the run ends
 
 
 LIMITS = {"cut": 30, "storyboard": 60, "final": 120, "revise": 60}  # minutes per stage (watchdog)
@@ -542,6 +543,7 @@ def _render_cut(d, st, job, slug, folder, raw, opts):
         st.done(state="waiting", message="Your turn: " + "; ".join(todo) + ", then click Continue")
         st.st["stage"] = "omni"
         st.flush(force=True)
+        st.verify()  # the new stage must really be on Drive before the run ends
         return "omni"
     st.done(message="Cut done")
     return "post"
@@ -627,6 +629,7 @@ def stage_final(d, st, job, slug, folder):
     st.done(message="Your video is ready")
     st.st["stage"] = "done"
     st.flush(force=True)
+    st.verify()  # the new stage must really be on Drive before the run ends
 
 
 def main():

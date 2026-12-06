@@ -63,6 +63,8 @@ class Status:
             st["github"] = {"run_id": run, "url": f"https://github.com/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{run}",
                             "workflow": os.environ.get("GITHUB_WORKFLOW")}
         self.st, self.lock, self.dirty, self.last_write = st, threading.Lock(), True, 0.0
+        # one write at a time, newest wins: a slow (or retried) older write must never land after a newer one
+        self.wlock, self.seq, self.written = threading.Lock(), 0, 0
         self.last_activity, self.t_start = time.time(), time.time()
         self._t0 = {}
         self._stop = threading.Event()
@@ -227,13 +229,18 @@ class Status:
             self.st["heartbeat"] = now_iso()
             text = json.dumps(self.st, ensure_ascii=False, indent=1)
             self.dirty = False
-        try:
-            self.fid = self.d.write_text("status.json", self.folder, text, fid=self.fid)
-            self.last_write = time.time()
-        except Exception as e:  # noqa: BLE001  a failed status write must never kill the job
-            print(f"(status write failed: {str(e)[:200]})", flush=True)
-            if force:
-                raise
+            self.seq += 1
+            seq = self.seq
+        with self.wlock:
+            if seq <= self.written:  # a newer snapshot is already on Drive
+                return
+            try:
+                self.fid = self.d.write_text("status.json", self.folder, text, fid=self.fid)
+                self.written, self.last_write = seq, time.time()
+            except Exception as e:  # noqa: BLE001  a failed status write must never kill the job
+                print(f"(status write failed: {str(e)[:200]})", flush=True)
+                if force:
+                    raise
 
     def _loop(self):
         n = 0
@@ -250,6 +257,23 @@ class Status:
     def close(self):
         self._stop.set()
         self.flush(force=True)
+        self.verify()
+
+    def verify(self, tries=3):
+        """Read status.json back: the end of a stage (done / error) must really be on Drive before the process exits."""
+        for i in range(tries):
+            try:
+                got = json.loads(self.d.read_text(self.fid))
+                with self.lock:
+                    want = (self.st.get("stage"), self.st.get("state"))
+                if (got.get("stage"), got.get("state")) == want:
+                    return True
+                print(f"(status on Drive is {got.get('stage')}/{got.get('state')}, expected {want[0]}/{want[1]}: writing again)", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"(status check failed: {str(e)[:200]})", flush=True)
+            time.sleep(2 + 3 * i)
+            self.flush()
+        return False
 
 
 def kaggle_skip_reason(base, kernel, stage):

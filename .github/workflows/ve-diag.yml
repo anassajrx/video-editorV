@@ -64,6 +64,9 @@ jobs:
                          "steps": [{"id": i, "label": lb, "weight": 1, "state": "done", "done": None, "total": None, "unit": "",
                                     "started": None, "finished": None, "eta_s": None} for i, lb in steps]})
               st["kaggle"] = {k: v for k, v in (st.get("kaggle") or {}).items() if k in ("kernel", "url")}
+              fin = d.find("final", folder, folder=True)
+              if fin:  # point at the newest final files
+                  st["final"] = {"folder_id": fin, "video": d.find(f"{cfg['slug']}.mp4", fin), "preview": d.find(f"{cfg['slug']}-preview-720p.mp4", fin) or (st.get("final") or {}).get("preview")}
               d.write_text("status.json", folder, json.dumps(st, ensure_ascii=False, indent=1), fid=sid)
               print("final restored:", bool(st.get("final", {}).get("video")))
           if cfg.get("stop"):  # mark a job as stopped (and its queued Kaggle run as abandoned: it exits at once if it starts)
