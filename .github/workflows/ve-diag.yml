@@ -22,7 +22,7 @@ jobs:
       - run: pip install -q requests six kaggle numpy
       - name: ffmpeg (only to add a frame)
         run: |
-          if grep -q '"frame": *true' platform/diag.json; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; fi
+          if grep -q '"frame": *true\|"levels"' platform/diag.json; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; fi
       - name: Kaggle kernels
         run: |
           for k in ve-prep ve-post; do echo "$k: $(kaggle kernels status $KAGGLE_USERNAME/$k 2>&1 | tail -1)"; done
@@ -53,6 +53,15 @@ jobs:
               st["cut"]["frame"] = d.upload("/tmp/frame-video.jpg", cf, mime="image/jpeg")
               d.write_text("status.json", folder, json.dumps(st, ensure_ascii=False, indent=1), fid=sid)
               print("frame added")
+          if cfg.get("levels"):  # sound levels (dB, 20 ms) of the SOURCE around given times: why a word end was cut (numbers only)
+              import subprocess, numpy as np
+              d.download(d.find("in.mp4", d.find("prep", folder)), "/tmp/in.mp4")
+              print(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "csv=p=0", "/tmp/in.mp4"], capture_output=True, text=True).stdout)
+              pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", "/tmp/in.mp4", "-vn", "-f", "f32le", "-ar", "16000", "-ac", "1", "-"], capture_output=True).stdout
+              x = np.frombuffer(pcm, dtype=np.float32); print("audio s:", len(x) / 16000)
+              for t in cfg["levels"]:
+                  row = [f"{20 * np.log10(np.sqrt((x[int(u * 16000):int(u * 16000) + 320] ** 2).mean()) + 1e-9):.0f}" for u in np.arange(t - 1.0, t + 1.5, 0.02)]
+                  print(f"levels {t - 1.0:.2f}..{t + 1.5:.2f}:", " ".join(row))
           if cfg.get("restore_final"):  # a stray run overwrote a finished job: put back "final done" (the final files are kept)
               steps = [("fetch", "Download the work"), ("notes", "Claude: apply your notes"), ("sfx", "Claude: music + sound effects"),
                        ("qa", "Claude: checks (face rule, stills)"), ("render", "Render the video"), ("master", "Final loudness + preview"),
