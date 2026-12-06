@@ -13,7 +13,8 @@ import sys
 REPO = "anassajrx/video-editorV"
 FILES = ["platform/pylib/drive.py", "platform/pylib/status.py", "platform/kaggle/prep_runner.py",
          "platform/kaggle/post_runner.py", "platform/kaggle/bg_swap.py",
-         "local/colab/colab_prep.py", "local/colab/mic_sync.py", "local/colab/colab_finish.py"]
+         "local/colab/colab_prep.py", "local/colab/mic_sync.py", "local/colab/exact_cut.py",
+         "local/colab/colab_finish.py"]
 
 out, job = sys.argv[1], json.loads(sys.argv[2])
 kind = sys.argv[3] if len(sys.argv) > 3 else "prep"

@@ -373,6 +373,12 @@ caption lines, anything skipped. Tell the user the paths. Commit the edit (never
 - 2026-12-06 (Omni Flash minimum): a clip for Omni shorter than 3 s gets black frames + silence at its END up to
   exactly 3.0 s (colab_cut, `padFrames` in omni_plan.json); the join keeps only the clip's real frames, so the black
   part never reaches the video. Never merge or stretch the speech to reach 3 s.
+- 2026-12-06 ("البلايص قلال" -> "البلايص ق", BOTH videos): the real cause was the glue, not the word edges. Pieces
+  encoded one by one and joined with the concat demuxer lost a frame here and there (3 over 15 pieces); the Omni clips
+  are cut by frame count, so the last clip ended 0.1 s early, inside the last word, and the voice drifted vs the lips.
+  The cut (colab_cut / colab_prep) is now rendered by `exact_cut.render_exact`: every piece gives exactly
+  round((b-a)*30) frames and the same length of sound, through ONE encoder; colab_cut stops if the frame count differs.
+  Also: with a separate mic file, the phone's own sound fills any part where the mic has no speech (`fill_gaps`).
 - 2026-11-18 (round 2): The VERY FIRST frame shows the user (never open on a screen). To show a screen at the start,
   use a split screen: `split` ranges in edit.json move the footage into a left panel (Footage SPLIT) and a `splitShot`
   overlay fills the right. Push-ins: `pushOrigin: "50% 0%"` when the head is near the top (bottom-origin push-ins

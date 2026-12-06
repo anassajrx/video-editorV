@@ -522,21 +522,13 @@ json.dump(kept, open(os.path.join(W, "segments.json"), "w"))
 snap = lambda t: round(t * FPS) / FPS  # noqa: E731
 GRADE = "hqdn3d=2:2:3:3,curves=all='0/0 0.25/0.22 0.6/0.61 1/0.98',eq=saturation=1.05,colorbalance=rs=0.02:bs=0.05:bm=0.02,unsharp=5:5:0.3,vignette=PI/7"
 vf = f"fps={FPS},format=yuv420p" + ("" if args.no_grade else "," + GRADE)
-parts = os.path.join(W, "parts")
-shutil.rmtree(parts, ignore_errors=True)
-os.makedirs(parts)
-lst = []
 segs = [(snap(a), snap(b)) for a, b in kept if snap(b) - snap(a) >= 1 / FPS]
-for n, (a, b) in enumerate(segs):
-    prog("render", n, len(segs), "segments")
-    part = os.path.join(parts, f"p{n:04d}.mov")
-    sh(["ffmpeg", "-hide_banner", "-v", "error", "-y", "-ss", f"{a:.4f}", "-i", IN, "-t", f"{b - a:.4f}", "-map", "0:v:0", "-map", "0:a:0",
-        "-vf", vf, "-frames:v", str(round((b - a) * FPS)), "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
-        "-af", f"afade=t=in:d=0.008,afade=t=out:st={max(0, b - a - 0.008):.4f}:d=0.008", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", part])
-    lst.append(f"file '{part}'")
-open(os.path.join(parts, "list.txt"), "w").write("\n".join(lst))
 RAWCUT = os.path.join(W, "edit-raw.mp4")
-sh(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", os.path.join(parts, "list.txt"), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", RAWCUT])
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from exact_cut import render_exact  # noqa: E402
+# one frame-exact render: gluing separate pieces lost frames -> the last word was cut and the voice drifted
+render_exact(IN, segs, RAWCUT, fps=FPS, vf="" if args.no_grade else GRADE, crf=16,
+             on_piece=lambda k, t: prog("render", k, t, "segments"))
 FINAL_DUR = sum(b - a for a, b in segs)
 prog("render", len(segs), len(segs), "segments")
 log(f"cut rendered: {len(segs)} segments, {FINAL_DUR:.1f}s")

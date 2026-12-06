@@ -121,19 +121,11 @@ log(f"word edges: {moved_e} piece end(s) and {moved_s} start(s) moved so no word
 log(f"final cut: {len(segs)} segments, {sum(b - a for a, b in segs):.1f}s")
 
 # ---- render the kept segments (same as render-segments.mjs: frame-snapped, 8 ms fades), no grade ----
-parts = os.path.join(W, "parts")
-shutil.rmtree(parts, ignore_errors=True)
-os.makedirs(parts)
-lst = []
-for n, (a, b) in enumerate(segs):
-    part = os.path.join(parts, f"p{n:04d}.mov")
-    sh(["ffmpeg", "-hide_banner", "-v", "error", "-y", "-ss", f"{a:.4f}", "-i", IN, "-t", f"{b - a:.4f}", "-map", "0:v:0", "-map", "0:a:0",
-        "-vf", f"fps={FPS},format=yuv420p", "-frames:v", str(round((b - a) * FPS)), "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
-        "-af", f"afade=t=in:d=0.008,afade=t=out:st={max(0, b - a - 0.008):.4f}:d=0.008", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", part])
-    lst.append(f"file '{part}'")
-open(os.path.join(parts, "list.txt"), "w").write("\n".join(lst))
 RAWCUT = os.path.join(W, "cut-raw.mp4")
-sh(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", os.path.join(parts, "list.txt"), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", RAWCUT])
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from exact_cut import render_exact  # noqa: E402
+n_exact = render_exact(IN, segs, RAWCUT, fps=FPS, crf=16)
+log(f"cut rendered frame-exact: {n_exact} frames = {n_exact / FPS:.2f}s (picture and sound match piece by piece)")
 
 # ---- loudness -14 LUFS / limiter (two-pass, nudged) ----
 meas = sh(["ffmpeg", "-hide_banner", "-i", RAWCUT, "-af", "loudnorm=I=-14:TP=-1:LRA=7:print_format=json", "-f", "null", "-"]).stderr
@@ -213,6 +205,8 @@ if args.omni:
     # (rounding each clip on its own drifted by a few frames -> the Omni join was refused)
     n_out = int(sh(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames",
                     "-of", "csv=p=0", OUT]).stdout.strip())
+    if n_out != n_exact:  # never cut clips on a timeline that lost frames (the end of the last word would go)
+        raise SystemExit(f"edit_cut.mp4 has {n_out} frames, the cut needs {n_exact}: stopped before making the clips")
     ends = [min(n_out, round(x * FPS)) for x in cuts_at[1:]]
     ends[-1] = n_out
     pieces, prev = [], 0
